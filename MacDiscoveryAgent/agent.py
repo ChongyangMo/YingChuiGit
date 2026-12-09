@@ -23,6 +23,12 @@ SKIPPED_DIRS = {
     ".vs",
     ".idea",
     "node_modules",
+    "managed_components",
+    "vendor",
+    "third_party",
+    "thirdparty",
+    "3rdparty",
+    "deps",
     "bin",
     "obj",
     "publish",
@@ -30,18 +36,19 @@ SKIPPED_DIRS = {
     "target",
     "dist",
     "build",
-    "DerivedData",
+    "deriveddata",
     ".build",
     ".swiftpm",
     ".dart_tool",
-    "Pods",
+    "pods",
+    "carthage",
     ".venv",
     "venv",
     "__pycache__",
     ".cache",
     "packages",
-    "Library",
-    ".Trash",
+    "library",
+    ".trash",
     "archive",
 }
 
@@ -128,7 +135,7 @@ def scan_repositories(config: dict) -> list:
                 for entry in entries:
                     if not entry.is_dir(follow_symlinks=False):
                         continue
-                    if entry.name in SKIPPED_DIRS or entry.name.startswith("."):
+                    if entry.name.lower() in SKIPPED_DIRS or entry.name.startswith("."):
                         continue
                     if len(visited) >= max_dirs:
                         break

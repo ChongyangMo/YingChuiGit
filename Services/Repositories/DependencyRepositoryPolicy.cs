@@ -7,7 +7,8 @@ internal static class DependencyRepositoryPolicy
 {
     private static readonly HashSet<string> DirectoryNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".sdk", ".pio", ".platformio", ".venv", "node_modules", "managed_components"
+        ".sdk", ".pio", ".platformio", ".venv", "node_modules", "managed_components",
+        "vendor", "third_party", "thirdparty", "3rdparty", "deps", "Pods", "Carthage"
     };
 
     public static bool IsDependencyDirectory(string name) => DirectoryNames.Contains(name);

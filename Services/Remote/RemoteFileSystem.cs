@@ -256,7 +256,7 @@ req = json.load(sys.stdin)
 git_path = req["gitPath"]
 max_depth = max(0, min(10, int(req["maxDepth"])))
 roots = [os.path.expanduser(p) for p in req["roots"] if p]
-skip = {".git",".svn",".hg",".vs",".idea","node_modules","bin","obj","publish","artifacts","target","dist","build","DerivedData",".build",".swiftpm",".dart_tool","Pods",".venv","venv","__pycache__",".cache","packages","Library",".Trash","archive"}
+skip = {".git",".svn",".hg",".vs",".idea","node_modules","managed_components","vendor","third_party","thirdparty","3rdparty","deps","bin","obj","publish","artifacts","target","dist","build","deriveddata",".build",".swiftpm",".dart_tool","pods","carthage",".venv","venv","__pycache__",".cache","packages","library",".trash","archive"}
 visited, found, queue = set(), set(), []
 for r in roots:
     if os.path.isdir(r):
@@ -281,7 +281,7 @@ while queue and time.monotonic() < deadline and scanned < 20000:
             for e in entries:
                 if not e.is_dir(follow_symlinks=False):
                     continue
-                if e.name in skip or e.name.startswith("."):
+                if e.name.lower() in skip or e.name.startswith("."):
                     continue
                 if e.path not in visited:
                     visited.add(e.path)

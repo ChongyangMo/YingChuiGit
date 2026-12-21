@@ -247,7 +247,7 @@ public partial class MainWindow : Window
 
     private void OpenSettingsWindow(string section)
     {
-        var dialog = new Views.Settings.SettingsWindow(ViewModel, section, () => ServiceCloudClicked(this, new RoutedEventArgs()))
+        var dialog = new Views.Settings.SettingsWindow(ViewModel, section, OpenServiceCloudAsync)
         {
             Owner = this
         };

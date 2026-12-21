@@ -59,6 +59,19 @@ internal static partial class Program
         Check(await identity.SaveAsync("")
             && (await Runner.RunAsync(root, ["config", "--local", "--get", "user.email"], true)).ExitCode == 1,
             "清空提交邮箱会移除本地覆盖，使用默认提交身份");
+
+        settings.Value.ServiceCloud.Username = "";
+        settings.Value.ServiceCloud.ProxyUrl = "http://127.0.0.1:1080";
+        settings.Save();
+        var cloudSettingsVm = new SettingsViewModel(model, "Services");
+        settings.Value.ServiceCloud.Username = "admin";
+        settings.Value.ServiceCloud.ProxyUrl = "http://127.0.0.1:7897";
+        settings.Save();
+        cloudSettingsVm.SyncServiceCloudFromSettings();
+        Check(await cloudSettingsVm.SaveAsync(""), "服务云登录后同步设置视图并保存成功");
+        var reloaded = new SettingsStore(settings.FilePath).Value.ServiceCloud;
+        Check(reloaded.Username == "admin" && reloaded.ProxyUrl == "http://127.0.0.1:7897",
+            "在设置窗口中登录服务云后保存设置不会把服务云账号覆盖为空");
     }
 
     private static async Task RunAutoSyncSplitChecksAsync()

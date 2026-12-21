@@ -14,11 +14,11 @@ namespace GitManager.Views.Settings;
 public partial class SettingsWindow : Window
 {
     private readonly MainViewModel _main;
-    private readonly Action? _openServiceCloud;
+    private readonly Func<Window, Action?, Task>? _openServiceCloud;
     private bool _closed, _saving;
     public SettingsViewModel ViewModel { get; }
 
-    public SettingsWindow(MainViewModel main, string initialSection = "General", Action? openServiceCloud = null)
+    public SettingsWindow(MainViewModel main, string initialSection = "General", Func<Window, Action?, Task>? openServiceCloud = null)
     {
         _main = main;
         _openServiceCloud = openServiceCloud;
@@ -107,10 +107,20 @@ public partial class SettingsWindow : Window
         new QwenUsageWindow(ViewModel.BuildDraftQwenOptions()) { Owner = this }.ShowDialog();
     }
 
-    private void OpenServiceCloudClicked(object sender, RoutedEventArgs e)
+    private async void OpenServiceCloudClicked(object sender, RoutedEventArgs e)
     {
-        if (_openServiceCloud is not null) _openServiceCloud();
-        else new ServiceCloudWindow(_main.Settings, _main.Repository?.Path) { Owner = this }.ShowDialog();
+        if (_openServiceCloud is not null)
+            await _openServiceCloud(this, () => ViewModel.SyncServiceCloudFromSettings());
+        else
+        {
+            var dialog = new ServiceCloudWindow(_main.Settings, _main.Repository?.Path) { Owner = this };
+            bool? accepted = dialog.ShowDialog();
+            ViewModel.SyncServiceCloudFromSettings();
+            if (accepted == true && dialog.Connection is { } connection)
+                await _main.ConnectServiceCloudAsync(connection);
+            else if (dialog.LoggedIn)
+                await _main.SyncServiceCloudAfterLoginAsync();
+        }
     }
 
     private void AddDiscoveryRootClicked(object sender, RoutedEventArgs e)

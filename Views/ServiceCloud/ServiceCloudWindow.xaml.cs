@@ -10,12 +10,15 @@ namespace GitManager.Views.ServiceCloud;
 public partial class ServiceCloudWindow : Window
 {
     private readonly SettingsStore _settings;
+    private readonly GitRepositoryService _git;
     private readonly ServiceCloudCredentials _credentials;
     private readonly string? _root;
     private readonly CancellationTokenSource _lifetime = new();
     private ServiceCloudClient? _client;
+    private string? _linkedRepositoryUrl;
     private bool _busy, _closed;
     public CloudConnection? Connection { get; private set; }
+    public bool LoggedIn { get; private set; }
 
     public ServiceCloudWindow(SettingsStore settings, string? root)
     {
@@ -23,7 +26,9 @@ public partial class ServiceCloudWindow : Window
         ThemeService.Attach(this);
         _settings = settings;
         _root = root;
-        _credentials = new(new GitRunner(() => settings.Value.GitExecutablePath, _lifetime.Token, () => settings.Value.GitExecution));
+        var runner = new GitRunner(() => settings.Value.GitExecutablePath, _lifetime.Token, () => settings.Value.GitExecution);
+        _git = new(runner, settings.Value.GitHub, () => settings.Value.ServiceCloud);
+        _credentials = new(runner);
         ServerBox.Text = settings.Value.ServiceCloud.BaseUrl;
         UsernameBox.Text = settings.Value.ServiceCloud.Username;
         ProxyBox.Text = settings.Value.ServiceCloud.ProxyUrl;
@@ -45,7 +50,7 @@ public partial class ServiceCloudWindow : Window
     {
         if (_client is not null)
         {
-            _client.Dispose(); _client = null; RepositoryList.ItemsSource = null;
+            _client.Dispose(); _client = null; LoggedIn = false; _linkedRepositoryUrl = null; RepositoryList.ItemsSource = null;
             StatusText.Text = ""; UpdateControls(); return;
         }
         await RunAsync(async () => await LoginAsync(PasswordBox.Password));
@@ -66,11 +71,22 @@ public partial class ServiceCloudWindow : Window
             _settings.Value.ServiceCloud = new() { BaseUrl = client.BaseUri.AbsoluteUri.TrimEnd('/'), GitBaseUrl = gitBase, Username = loginName, ProxyUrl = ProxyBox.Text.Trim() };
             _settings.Save();
             _client = client;
+            LoggedIn = true;
+            _linkedRepositoryUrl = await ReadLinkedRepositoryUrlAsync();
             ServerBox.Text = _settings.Value.ServiceCloud.BaseUrl;
             UsernameBox.Text = loginName;
             PasswordBox.Clear();
             RepositoryList.ItemsSource = repositories;
-            StatusText.Text = $"已连接，{repositories.Count} 个仓库";
+            if (_linkedRepositoryUrl is not null)
+            {
+                RepositoryList.SelectedItem = repositories.FirstOrDefault(repo =>
+                    string.Equals(client.RepositoryUrl(repo.Name, gitBase), _linkedRepositoryUrl, StringComparison.OrdinalIgnoreCase));
+                StatusText.Text = $"已连接，{repositories.Count} 个仓库；当前仓库已关联服务云，点“完成并同步”或关闭后将自动同步";
+            }
+            else
+            {
+                StatusText.Text = $"已连接，{repositories.Count} 个仓库";
+            }
         }
         catch { client.Dispose(); throw; }
     }
@@ -131,7 +147,15 @@ public partial class ServiceCloudWindow : Window
         LoginButton.IsEnabled = !_busy; LoginButton.Content = logged ? "重新登录" : "登录";
         RefreshButton.IsEnabled = RepositoryList.IsEnabled = !_busy && logged;
         CreatePanel.IsEnabled = !_busy && logged && _root is not null;
+        CloseButton.Content = logged && _linkedRepositoryUrl is not null ? "完成并同步" : "关闭";
         ConnectButton.IsEnabled = !_busy && logged && selected && _root is not null;
         CloneButton.IsEnabled = !_busy && logged && selected;
+    }
+
+    private async Task<string?> ReadLinkedRepositoryUrlAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_root)) return null;
+        try { return (await _git.FindLinkedServiceCloudRemoteAsync(_root, _settings.Value.ServiceCloud))?.RepositoryUrl; }
+        catch (Exception ex) { AppLog.Write("检测当前仓库服务云关联状态失败", ex); return null; }
     }
 }

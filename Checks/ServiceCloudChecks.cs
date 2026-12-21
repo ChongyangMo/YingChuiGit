@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using GitManager.Services;
 using GitManager.Services.ServiceCloud;
+using GitManager.ViewModels;
 using GitManager.Views.ServiceCloud;
 
 namespace GitManager.Checks;
@@ -105,5 +106,62 @@ internal static partial class Program
         };
         app.Run(window);
         if (result != 0) throw new InvalidOperationException("服务云界面检查失败。");
+    }
+
+    private static async Task RunServiceCloudPostLoginChecksAsync()
+    {
+        string directory = CheckDirectories.Create("ServiceCloudPostLogin");
+        string local = Path.Combine(directory, "本地仓库"), remote = Path.Combine(directory, "服务云远程.git");
+        string githubLocal = Path.Combine(directory, "GitHub仓库");
+        Directory.CreateDirectory(local);
+        Directory.CreateDirectory(githubLocal);
+        await Runner.RunAsync(null, ["init", "--bare", "--initial-branch=main", remote]);
+
+        await Git.InitializeAsync(local);
+        await Git.SaveIdentityAsync(local, "服务云检查", ChecksCommitEmail);
+        await File.WriteAllTextAsync(Path.Combine(local, "readme.txt"), "v1\n");
+        await CommitAllAsync(local, "初始提交");
+        const string fakeCloudUrl = "https://sdservergit.luxvisions-inno.com/70063423/demo.git";
+        string remoteFileUrl = new Uri(remote).AbsoluteUri;
+        await Runner.RunAsync(local, ["remote", "add", "origin", fakeCloudUrl]);
+        await Runner.RunAsync(local, ["config", "--local", $"url.{remoteFileUrl}.insteadOf", fakeCloudUrl]);
+        await Runner.RunAsync(local, ["push", "-u", "origin", "main"]);
+
+        // 再做一个本地新提交，模拟登录后关闭弹窗自动同步将其推送到远端。
+        await File.WriteAllTextAsync(Path.Combine(local, "readme.txt"), "v2\n");
+        await CommitAllAsync(local, "登录后待同步提交");
+
+        await Git.InitializeAsync(githubLocal);
+        await Git.SaveIdentityAsync(githubLocal, "GitHub检查", ChecksCommitEmail);
+        await Runner.RunAsync(githubLocal, ["remote", "add", "origin", "https://github.com/example/demo.git"]);
+
+        var settings = new SettingsStore(Path.Combine(directory, "settings.json"));
+        settings.Value.RepositoryDiscovery.Enabled = false;
+        settings.Value.AutoUpload.AutoCommitEnabled = false;
+        settings.Value.AutoUpload.AutoPushEnabled = false;
+        settings.Value.AutoMerge.Enabled = false;
+        settings.Value.Repositories = [local, githubLocal];
+        settings.Value.ServiceCloud = new()
+        {
+            BaseUrl = "https://sdserver.luxvisions-inno.com",
+            GitBaseUrl = "https://sdservergit.luxvisions-inno.com",
+            Username = "admin",
+            ProxyUrl = "http://127.0.0.1:1080"
+        };
+        settings.Save();
+
+        using var model = new MainViewModel(settings);
+        await model.InitializeAsync(local);
+        var linked = await model.Git.FindLinkedServiceCloudRemoteAsync(local);
+        Check(linked is { RemoteName: "origin", RepositoryUrl: fakeCloudUrl }, "已关联服务云的仓库可被正确识别");
+        Check(await model.Git.FindLinkedServiceCloudRemoteAsync(githubLocal) is null, "GitHub 仓库不会被误判为服务云仓库");
+
+        await model.SyncServiceCloudAfterLoginAsync();
+        string credUser = (await Runner.RunAsync(local, ["config", "--local", "--get", "credential.https://sdservergit.luxvisions-inno.com.username"])).Output.Trim();
+        string proxy = (await Runner.RunAsync(local, ["config", "--local", "--get", "http.https://sdservergit.luxvisions-inno.com.proxy"])).Output.Trim();
+        Check(credUser == "admin" && proxy == "http://127.0.0.1:1080", "服务云登录后自动更新当前仓库的凭据用户名和代理配置");
+        var versions = await model.Git.ReadVersionsAsync(local);
+        Check(versions.Ahead == 0 && versions.Behind == 0 && versions.LocalHead?.Hash == versions.RemoteHead?.Hash,
+            "已关联服务云的仓库在登录后关闭可自动完成版本同步");
     }
 }

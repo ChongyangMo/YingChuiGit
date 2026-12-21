@@ -17,7 +17,7 @@
         <DockPanel x:Name="CreatePanel" Grid.Row="3" Margin="0,12,0,0" IsEnabled="False"><Button x:Name="CreateButton" DockPanel.Dock="Right" Content="新建并同步" Style="{StaticResource WorkspaceButton}" Click="CreateClicked" Margin="10,0,0,0" /><TextBox x:Name="NewNameBox" MinHeight="34" VerticalContentAlignment="Center" ToolTip="新仓库名称，可使用目录/仓库名" /></DockPanel>
         <StackPanel Grid.Row="4" Margin="0,12,0,0">
             <TextBlock x:Name="StatusText" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,10" />
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><Button Content="关闭" IsCancel="True" Style="{StaticResource WorkspaceButton}" Margin="0,0,8,0" /><Button x:Name="CloneButton" Content="克隆" Style="{StaticResource WorkspaceButton}" Click="CloneClicked" IsEnabled="False" Margin="0,0,8,0" /><Button x:Name="ConnectButton" Content="连接并同步" Style="{StaticResource PrimaryButton}" Click="ConnectClicked" IsEnabled="False" /></StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><Button x:Name="CloseButton" Content="关闭" IsCancel="True" Style="{StaticResource WorkspaceButton}" Margin="0,0,8,0" /><Button x:Name="CloneButton" Content="克隆" Style="{StaticResource WorkspaceButton}" Click="CloneClicked" IsEnabled="False" Margin="0,0,8,0" /><Button x:Name="ConnectButton" Content="连接并同步" Style="{StaticResource PrimaryButton}" Click="ConnectClicked" IsEnabled="False" /></StackPanel>
         </StackPanel>
     </Grid></Border>
 </Window>

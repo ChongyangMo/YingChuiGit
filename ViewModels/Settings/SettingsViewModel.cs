@@ -386,6 +386,15 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
+    public void SyncServiceCloudFromSettings()
+    {
+        var cloud = _main.Settings.Value.ServiceCloud;
+        ServiceCloudBaseUrl = cloud.BaseUrl;
+        ServiceCloudGitBaseUrl = cloud.GitBaseUrl;
+        ServiceCloudProxyUrl = cloud.ProxyUrl;
+        ServiceCloudUsername = cloud.Username;
+    }
+
     public void AddDiscoveryRoot(string folder)
     {
         if (string.IsNullOrWhiteSpace(folder)) return;

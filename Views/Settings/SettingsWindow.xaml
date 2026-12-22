@@ -429,7 +429,7 @@
                                 <Border Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="12,9">
                                     <TextBlock Text="{Binding ProviderOrderSummary}" FontSize="12" TextWrapping="Wrap" LineHeight="19" />
                                 </Border>
-                                <TextBlock Text="{Binding AutomaticSummaryHint}" Style="{StaticResource SubHint}" TextWrapping="Wrap" Margin="0,8,0,0" />
+                                <TextBlock Text="大改动会分批总结，再合并为一份提交说明。所有通道都失败时，自动提交会等待重试。" Style="{StaticResource SubHint}" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="{Binding AiEnabled, Converter={StaticResource BoolVisibility}}" />
                             </StackPanel>
                         </Border>
 

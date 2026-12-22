@@ -20,8 +20,10 @@ public static class CommitBatchSummary
             AppLog.Write($"正在总结完整改动，第 {index + 1}/{parts.Count} 批");
             summaries.Add((await CallAsync(parts[index], partialPrompt)).Message);
         }
-        for (int level = 0; level < 12; level++)
+        // 只要摘要仍在缩短就继续合并，直至能在一次请求中生成最终说明。
+        for (int level = 1; ; level++)
         {
+            token.ThrowIfCancellationRequested();
             var groups = SummaryTextBatches.Pack(SummaryBlocks(summaries, limit), limit, MergePrefix);
             if (groups.Count == 1)
             {
@@ -32,14 +34,13 @@ public static class CommitBatchSummary
             var reduced = new List<string>();
             for (int index = 0; index < groups.Count; index++)
             {
-                AppLog.Write($"正在合并改动摘要，第 {level + 1} 层、第 {index + 1}/{groups.Count} 批");
+                AppLog.Write($"正在合并改动摘要，第 {level} 层、第 {index + 1}/{groups.Count} 批");
                 reduced.Add((await CallAsync(groups[index], partialPrompt)).Message);
             }
             if (reduced.Sum(value => (long)value.Length) >= summaries.Sum(value => (long)value.Length))
                 throw new InvalidOperationException("分批摘要仍超过输入限制，未生成不完整说明，请重试。");
             summaries = reduced;
         }
-        throw new InvalidOperationException("改动摘要合并层数过多，未生成不完整说明，请分次提交。");
 
         async Task<PublicModelReply> CallAsync(string text, string prompt)
         {

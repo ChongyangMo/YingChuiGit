@@ -209,7 +209,6 @@ public sealed class SettingsViewModel : ObservableObject
     public string QwenMaxOutputTokens { get => _qwenMaxOutputTokens; set => Set(ref _qwenMaxOutputTokens, value); }
     public string QwenTimeoutSeconds { get => _qwenTimeoutSeconds; set => Set(ref _qwenTimeoutSeconds, value); }
     public string PublicGitHostsText { get => _publicGitHostsText; set => Set(ref _publicGitHostsText, value); }
-    public string AutomaticSummaryHint => $"提交时，改动超过 {CommitMessageGenerator.MaxAutomaticBatches} 批会改用本地规则。大批量改动可在提交前点击“自动总结”。";
     public string QwenApiKeyHint => _hasStoredQwenKey ? "已保存在 Windows 凭据管理器中（留空保持不变）" : "未填写（仅在 Antigravity、Codex 不可用时作为兜底）";
 
     // GitHub 与服务云属性
@@ -495,7 +494,6 @@ public sealed class SettingsViewModel : ObservableObject
                 TimeoutSeconds = agyTimeout
             };
             if (antigravity.Enabled) antigravity.Validate();
-
 
             int codexTimeout = ParseRange(CodexTimeoutSeconds, 10, 600, "Codex 超时");
             var codex = new CodexOptions

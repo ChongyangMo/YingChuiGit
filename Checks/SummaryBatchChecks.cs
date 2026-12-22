@@ -13,7 +13,8 @@ internal static partial class Program
         var token = timeout.Token;
         string sourceHead = (await Runner.RunAsync(repository, ["rev-parse", "HEAD"], cancellationToken: token)).Output.Trim();
         string parent = (await Runner.RunAsync(repository, ["rev-parse", "HEAD^"], cancellationToken: token)).Output.Trim();
-        var paths = (await Runner.RunAsync(repository, ["diff", "--name-only", "-z", parent, sourceHead], cancellationToken: token))
+        // 还原构建产物更名时需要包含旧路径和新路径，避免遗漏删除的半边差异。
+        var paths = (await Runner.RunAsync(repository, ["diff", "--no-renames", "--name-only", "-z", parent, sourceHead], cancellationToken: token))
             .Output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
         if (paths.Length == 0) throw new InvalidOperationException("真实提交没有文件改动。");
         // 仅重放该真实提交涉及的文件，不修改原仓库，不生成虚构差异。
@@ -22,7 +23,7 @@ internal static partial class Program
         await Git.InitializeAsync(root);
         await Git.SaveIdentityAsync(root, "ChongyangMo", ChecksCommitEmail);
         await RestoreFilesAsync(parent);
-        await Runner.RunAsync(root, ["add", "--all"], cancellationToken: token);
+        await Runner.RunAsync(root, ["add", "--force", "--all"], cancellationToken: token);
         await Runner.RunAsync(root, ["commit", "--allow-empty", "-m", "保存真实提交的父版本用于完整输入检查"], cancellationToken: token);
         await RestoreFilesAsync(sourceHead);
         var files = await Git.ReadChangesAsync(root, token);
@@ -43,6 +44,24 @@ internal static partial class Program
                 && content.Text.Contains("令牌用户=%q 识别=%t"), "用户指出的测试函数及原先截断后的函数尾部完整包含在输入中");
         Console.WriteLine($"真实提交 {sourceHead[..8]}：{files.Count} 个文件，{content.Text.Length} 字符，{content.Parts.Count} 批");
         string indexBefore = (await Runner.RunAsync(root, ["diff", "--cached", "--raw", "-z"], cancellationToken: token)).Output;
+        if (!live)
+        {
+            // 真实差异只在本机重放，用批次标记检查每批都进入最终摘要。
+            var configured = await reader.ReadAsync(root, files, settings.Value.Qwen, token);
+            int calls = 0;
+            var result = await CommitBatchSummary.GenerateAsync(configured, settings.Value.Qwen.MaxInputCharacters,
+                (text, _, _) =>
+                {
+                    int index = calls++;
+                    if (index < configured.Parts.Count && text != configured.Parts[index])
+                        throw new InvalidOperationException("原始批次的内容或顺序发生变化。");
+                    string reply = index < configured.Parts.Count ? $"[{index}]" : text;
+                    return Task.FromResult(new PublicModelReply(reply, "本地检查", QwenCostEstimate.Local));
+                }, token);
+            Check(calls == configured.Parts.Count + (configured.Parts.Count > 1 ? 1 : 0)
+                && Enumerable.Range(0, configured.Parts.Count).All(index => result.Message.Contains($"[{index}]")),
+                $"按当前设置完整处理 {configured.Parts.Count} 批，模拟调用 {calls} 次，最终摘要覆盖每一批");
+        }
         if (live)
         {
             var routing = new RepositorySummaryRouting(Git, settings);

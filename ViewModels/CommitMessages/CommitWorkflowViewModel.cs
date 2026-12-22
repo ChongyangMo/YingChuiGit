@@ -42,7 +42,7 @@ public sealed partial class MainViewModel
                 if (message.Length == 0)
                 {
                     Status = "正在生成提交说明";
-                    var result = await new CommitMessageGenerator(Git, Settings).GenerateForCommitAsync(Root, selected, _lifetimeCancellation.Token);
+                    var result = await new CommitMessageGenerator(Git, Settings).GenerateAsync(Root, selected, _lifetimeCancellation.Token);
                     SetSummaryCost(result.Cost);
                     var currentPaths = (await Git.ReadChangesAsync(Root)).Select(file => file.Path).ToHashSet(StringComparer.Ordinal);
                     if (selected.Any(file => !currentPaths.Contains(file.Path)))

@@ -318,7 +318,7 @@ public sealed partial class MainViewModel
                 await Git.EnsureNoOperationAsync(root);
                 _autoUploadActiveRoot = root;
                 if (IsCurrentRepository(root)) UpdateAutoPushCountdown();
-                summary = await Task.Run(() => new CommitMessageGenerator(Git, Settings).GenerateForCommitAsync(root, files, token), token);
+                summary = await Task.Run(() => new CommitMessageGenerator(Git, Settings).GenerateAsync(root, files, token), token);
             }
             else
             {

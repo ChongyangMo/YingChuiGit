@@ -109,7 +109,8 @@ public sealed partial class MainViewModel
         {
             var content = await read.Content;
             // 用户已切走的读取仍可用于下次打开，但不能覆盖已有草稿或当前页面。
-            if (!_disposed && Repository?.Path != root && !_workspaceCache.ContainsKey(root)
+            if (!_disposed && ReferenceEquals(_workspaceReads.GetValueOrDefault(root), read)
+                && Repository?.Path != root && !_workspaceCache.ContainsKey(root)
                 && Settings.Value.Repositories.Contains(root, StringComparer.OrdinalIgnoreCase))
                 StoreWorkspace(root, new(content, "", []));
         }
@@ -240,10 +241,8 @@ public sealed partial class MainViewModel
                 if (Services.Repositories.RepositoryPaths.IsMissingLocalDirectory(bookmark.Path)) continue;
                 try
                 {
-                    var content = await GetWorkspaceRead(bookmark.Path, new()).Content;
-                    if (!_disposed && Repository?.Path != bookmark.Path && !_workspaceCache.ContainsKey(bookmark.Path)
-                        && Settings.Value.Repositories.Contains(bookmark.Path, StringComparer.OrdinalIgnoreCase))
-                        StoreWorkspace(bookmark.Path, new(content, "", []));
+                    // 由 ReleaseWorkspaceReadAsync 统一检查读取是否仍有效并写入缓存。
+                    await GetWorkspaceRead(bookmark.Path, new()).Content;
                 }
                 catch (Exception ex) { AppLog.Write("预读本地仓库失败：" + bookmark.Name, ex); }
             }

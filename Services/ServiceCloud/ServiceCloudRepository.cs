@@ -8,6 +8,37 @@ public sealed record LinkedServiceCloudRemote(string RemoteName, string Reposito
 
 public sealed partial class GitRepositoryService
 {
+    // 每次访问都读取当前设置。自动发现的仓库可能从未执行过“连接服务云”。
+    private async Task<string[]> WithServiceCloudProxyAsync(string root, string remote, string[] command, CancellationToken token = default)
+    {
+        var cloud = CloudOptions();
+        if (string.IsNullOrWhiteSpace(cloud.BaseUrl) && string.IsNullOrWhiteSpace(cloud.GitBaseUrl)) return command;
+
+        // Git 会展开 insteadOf，且同一远程的推送地址可以与拉取地址不同。
+        string[] query = command[0] == "push" ? ["remote", "get-url", "--push", "--all", "--", remote]
+            : ["remote", "get-url", "--", remote];
+        var result = await Runner.RunAsync(root, query, cancellationToken: token);
+        var urls = result.Output.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var targets = urls.Where(url => IsCloudHttpUrl(url, cloud)).ToArray();
+        if (targets.Length == 0) return command;
+
+        ServiceCloudClient.ParseProxy(cloud.ProxyUrl);
+        string proxy = cloud.ProxyUrl.Trim();
+        // 空值也要传给 Git，确保清空设置后不再沿用仓库中的旧代理。
+        if (targets.Length == urls.Length)
+            return ["-c", $"remote.{remote}.proxy={proxy}", .. command];
+
+        // 混合推送时仅覆盖服务云地址，保留其他主机的代理。
+        List<string> args = [];
+        foreach (string authority in targets.Select(url => new Uri(url).GetLeftPart(UriPartial.Authority)).Distinct())
+            args.AddRange(["-c", $"http.{authority}.proxy={proxy}"]);
+        return [.. args, .. command];
+    }
+
+    private static bool IsCloudHttpUrl(string url, ServiceCloudOptions cloud) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
+        && IsServiceCloudUrl(url, "", cloud);
+
     public async Task<LinkedServiceCloudRemote?> FindLinkedServiceCloudRemoteAsync(string root, ServiceCloudOptions? options = null)
     {
         var cloud = options ?? CloudOptions();

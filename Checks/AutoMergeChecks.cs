@@ -26,6 +26,8 @@ internal static partial class Program
         settings.Value.Repositories = [local];
         settings.Value.AutoUpload.DisabledRepositories = [local];
         settings.Value.AutoUpload.QuietSeconds = 0;
+        // 每一步都显式触发扫描，避免定时器在两端写入测试文件之间抢先合并。
+        settings.Value.AutoUpload.CheckIntervalSeconds = 3600;
         using var model = new MainViewModel(settings);
         await model.InitializeAsync(local);
         await model.RunAutoUploadAsync();

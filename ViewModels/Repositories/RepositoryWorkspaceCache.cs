@@ -1,10 +1,44 @@
 using GitManager.Models;
+using GitManager.Services;
 
 namespace GitManager.ViewModels;
 
 public sealed partial class MainViewModel
 {
     private readonly Dictionary<string, WorkspaceView> _workspaceCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private async Task RefreshChangesAfterCommitAsync(string root, CancellationToken token)
+    {
+        // 推送可能很慢或失败，提交后的工作区应独立刷新，保留提交期间新写入的改动。
+        List<ChangedFile> changes;
+        try { changes = await Git.ReadChangesAsync(root, token); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            AppLog.Write("提交后读取改动失败：" + root, ex);
+            return;
+        }
+        if (_disposed) return;
+        _workspaceReads.Remove(root);
+        _repositoryPushRevisions[root] = _repositoryPushRevisions.GetValueOrDefault(root) + 1;
+        Repositories.FirstOrDefault(item => string.Equals(item.Path, root, StringComparison.OrdinalIgnoreCase))
+            ?.UpdateUncommittedCount(changes.Count);
+        if (_workspaceCache.TryGetValue(root, out var view))
+        {
+            var content = view.Content;
+            var snapshot = content.Snapshot with { Changes = changes };
+            _workspaceCache[root] = view with { Content = content with { Snapshot = snapshot, Comparison = null, Rows = [] } };
+        }
+        if (!IsCurrentRepository(root)) return;
+        var uncheckedPaths = UncheckedChangePaths();
+        string? selected = SelectedChange?.Path;
+        Replace(Changes, changes);
+        foreach (var file in Changes) file.Selected = !uncheckedPaths.Contains(file.Path);
+        SelectedChange = Changes.FirstOrDefault(file => file.Path == selected) ?? Changes.FirstOrDefault();
+        if (ActiveTab == ChangesTab) Comparison = null;
+        Notify(nameof(ChangesTitle));
+        UpdateAutoPushCountdown();
+        if (_workspaceRefreshing && !IsBusy) StartWorkspaceRefresh(fetchAfter: false);
+    }
 
     private void CacheCurrentWorkspace()
     {

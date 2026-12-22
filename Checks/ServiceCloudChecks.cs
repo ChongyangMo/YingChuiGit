@@ -1,4 +1,6 @@
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Windows;
@@ -110,6 +112,7 @@ internal static partial class Program
 
     private static async Task RunServiceCloudPostLoginChecksAsync()
     {
+        await RunServiceCloudProxyChecksAsync();
         string directory = CheckDirectories.Create("ServiceCloudPostLogin");
         string local = Path.Combine(directory, "本地仓库"), remote = Path.Combine(directory, "服务云远程.git");
         string githubLocal = Path.Combine(directory, "GitHub仓库");
@@ -163,5 +166,49 @@ internal static partial class Program
         var versions = await model.Git.ReadVersionsAsync(local);
         Check(versions.Ahead == 0 && versions.Behind == 0 && versions.LocalHead?.Hash == versions.RemoteHead?.Hash,
             "已关联服务云的仓库在登录后关闭可自动完成版本同步");
+    }
+
+    private static async Task RunServiceCloudProxyChecksAsync()
+    {
+        string root = CheckDirectories.Create("ServiceCloudProxy");
+        Directory.CreateDirectory(root);
+        await Git.InitializeAsync(root);
+        await Git.SaveIdentityAsync(root, "代理检查", ChecksCommitEmail);
+        await File.WriteAllTextAsync(Path.Combine(root, "file.txt"), "v1");
+        await CommitAllAsync(root, "代理检查");
+        using var server = new TcpListener(IPAddress.Loopback, 0);
+        server.Start();
+        string endpoint = "http://" + server.LocalEndpoint;
+        var cloud = new ServiceCloudOptions { GitBaseUrl = endpoint, ProxyUrl = endpoint };
+        var service = new GitRepositoryService(Runner, serviceCloudOptions: () => cloud);
+        await Runner.RunAsync(root, ["remote", "add", "origin", endpoint + "/owner/test.git"]);
+        await Runner.RunAsync(root, ["remote", "add", "other", endpoint.Replace("127.0.0.1", "localhost") + "/other.git"]);
+        await Runner.RunAsync(root, ["config", "remote.other.proxy", ""]);
+
+        // 本机同一端口模拟代理和 Git 服务。代理请求包含完整 URL，直连请求只有路径。
+        async Task ProbeAsync(Func<Task> operation, bool viaProxy, string description)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            Task request = operation();
+            var accept = server.AcceptTcpClientAsync(timeout.Token).AsTask();
+            if (await Task.WhenAny(request, accept) == request) await request;
+            using var client = await accept;
+            using var stream = client.GetStream();
+            using var reader = new StreamReader(stream);
+            string? line = await reader.ReadLineAsync(timeout.Token);
+            await stream.WriteAsync("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray(), timeout.Token);
+            try { await request.WaitAsync(timeout.Token); }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("403")) { }
+            Check(line?.StartsWith(viaProxy ? "GET http://" : "GET /", StringComparison.Ordinal) == true, description);
+        }
+
+        await ProbeAsync(() => service.SynchronizeAutomaticallyAsync(root, true, false), true, "未单独连接的仓库自动同步时使用服务云代理");
+        await Runner.RunAsync(root, ["config", "remote.origin.proxy", "http://127.0.0.1:1"]);
+        await ProbeAsync(() => service.SynchronizeVersionsAsync(root, null, "push", fetch: false), true, "推送覆盖仓库旧代理");
+        await ProbeAsync(() => service.CloneAsync(endpoint + "/owner/test.git", CheckDirectories.Create("CloudProxyClone")), true, "普通克隆也使用服务云代理");
+        await ProbeAsync(() => service.FetchVersionsAsync(root, "other"), false, "同仓库其他远程不使用服务云代理");
+        cloud.ProxyUrl = "";
+        await ProbeAsync(() => service.FetchVersionsAsync(root, "origin"), false, "清空服务云代理后直接连接");
+        Check(await service.ReadConfigAsync(root, "remote.origin.proxy") == "http://127.0.0.1:1", "单次代理覆盖不会改写仓库配置");
     }
 }

@@ -62,11 +62,13 @@ public sealed class RemoteSshRunner(Func<RemoteHostsOptions> optionsAccessor, Ca
 
         for (int i = 0; i < args.Length; i++)
         {
-            // 若调用方传入了指向本机回环的 -c http.proxy=... 且已建立反向隧道，改由隧道代理接管，避免远端直连自身的错误端口。
+            // 保留 remote.<name>.proxy 等配置的作用域，只把回环地址换成反向隧道端口。
             if (tunnel is not null && i + 1 < args.Length && args[i] == "-c"
                 && TryExtractLoopbackProxy(args[i + 1], out _, out _, out _))
             {
-                i++;
+                string config = args[++i];
+                gitParts.Add("-c");
+                gitParts.Add(QuotePosix(config[..(config.IndexOf('=') + 1)] + $"{tunnel.Scheme}://127.0.0.1:{tunnel.RemotePort}"));
                 continue;
             }
             gitParts.Add(QuotePosix(args[i]));
@@ -195,10 +197,9 @@ public sealed class RemoteSshRunner(Func<RemoteHostsOptions> optionsAccessor, Ca
     private static bool TryExtractLoopbackProxy(string configArg, out string scheme, out string host, out int port)
     {
         scheme = ""; host = ""; port = 0;
-        if (configArg.StartsWith("http.proxy=", StringComparison.OrdinalIgnoreCase))
-            return TryParseLoopbackProxyUri(configArg[11..], out scheme, out host, out port);
-        if (configArg.StartsWith("https.proxy=", StringComparison.OrdinalIgnoreCase))
-            return TryParseLoopbackProxyUri(configArg[12..], out scheme, out host, out port);
+        int separator = configArg.IndexOf('=');
+        if (separator > 0 && configArg[..separator].EndsWith(".proxy", StringComparison.OrdinalIgnoreCase))
+            return TryParseLoopbackProxyUri(configArg[(separator + 1)..], out scheme, out host, out port);
         return false;
     }
 
@@ -206,7 +207,7 @@ public sealed class RemoteSshRunner(Func<RemoteHostsOptions> optionsAccessor, Ca
     {
         scheme = ""; host = ""; port = 0;
         if (!Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var uri)) return false;
-        if (uri.Scheme is not ("http" or "socks5" or "socks5h")) return false;
+        if (uri.Scheme is not ("http" or "https" or "socks5" or "socks5h")) return false;
         if (uri.Port is <= 0 or > 65535) return false;
         bool loopback = uri.IsLoopback || string.Equals(uri.Host, "127.0.0.1", StringComparison.Ordinal) || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase);
         if (!loopback) return false;

@@ -39,15 +39,21 @@ public sealed partial class MainViewModel
             bool commit = IsAutoCommitEnabledFor(root), push = IsAutoPushEnabledFor(root), merge = IsAutoMergeEnabledFor(root);
             if (_disposed || (!commit && !push && !merge) || (summary is not null && !commit)
                 || Settings.Value.IgnoredRepositories.Contains(root, StringComparer.OrdinalIgnoreCase)) return;
-            string? result = await Task.Run(async () =>
+            if (summary is not null)
             {
-                if (summary is not null)
+                bool committed = await Task.Run(async () =>
                 {
                     var latest = await Git.ReadChangesAsync(root, token);
-                    if (!latest.Select(file => file.Path).ToHashSet(StringComparer.Ordinal).SetEquals(files.Select(file => file.Path))) return null;
+                    if (!latest.Select(file => file.Path).ToHashSet(StringComparer.Ordinal).SetEquals(files.Select(file => file.Path))) return false;
                     await Git.CommitAsync(root, files, summary.Message);
                     AppLog.Write($"自动提交已通过{summary.Source}总结并提交 {files.Count} 个文件：{root}");
-                }
+                    return true;
+                }, token);
+                if (!committed || _disposed) return;
+                await RefreshChangesAfterCommitAsync(root, token);
+            }
+            string result = await Task.Run(async () =>
+            {
                 string message = summary is null ? "已推送" : $"已提交 {files.Count} 个文件";
                 bool canMerge = merge && (summary is not null || files.Count == 0);
                 if (hasRemote && (push || canMerge))
@@ -64,7 +70,6 @@ public sealed partial class MainViewModel
                 else message += "，仅提交到本地（未开启自动推送）";
                 return message;
             }, token);
-            if (result is null) return;
             _autoUploadRetryAt.Remove(root);
             SetAutoUploadState(root, $"{DateTime.Now:MM-dd HH:mm} {result}");
             if (!_disposed && IsCurrentRepository(root) && !IsBusy)

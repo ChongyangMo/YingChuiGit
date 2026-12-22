@@ -63,6 +63,7 @@ public sealed partial class MainViewModel
             CommitMessage = "";
             if (pushAfter && _versions?.HasRemote == true)
             {
+                await RefreshChangesAfterCommitAsync(Root, _lifetimeCancellation.Token);
                 Status = "正在推送到远程";
                 await FetchRemoteCoreAsync(tolerateFailure: false, createMissing: true);
                 var outcome = await Git.SynchronizeVersionsAsync(Root, SelectedRemoteBranch, "sync", fetch: false);

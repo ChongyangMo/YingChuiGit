@@ -101,6 +101,23 @@ internal static partial class Program
             var state = await Git.ReadVersionsAsync(local);
             Check(model.CanWriteRepository && state.Ahead == 0 && state.LocalHead?.Hash == state.RemoteHead?.Hash
                 && model.History.Count == 2 && model.CommitMessage == "上传仓库的草稿", "切回后显示上传结果并保留原仓库草稿");
+
+            settings.Value.AutoUpload.QuietSeconds = 3600;
+            // 切回后还会获取远程并再次读取工作区。等这轮结束再写文件，避免复用写入前的读取。
+            await model.RunVersionSyncAsync("fetch");
+            await WaitWorkspaceReadsAsync(model);
+            await File.AppendAllTextAsync(Path.Combine(local, "README.md"), "后台自动提交\n");
+            await model.RefreshAsync();
+            await WaitWorkspaceReadsAsync(model);
+            Check(model.Changes.Count == 1 && model.Root == local, $"切换前缓存待提交的改动（{model.Changes.Count}）");
+            await model.OpenRepositoryAsync(other);
+            await WaitWorkspaceReadsAsync(model);
+            settings.Value.AutoUpload.QuietSeconds = 0;
+            await model.RunAutoUploadAsync();
+            Check(model.Repositories.Single(item => item.Path == local).UncommittedCount == 0, "后台提交完成后立即更新侧栏");
+            await model.OpenRepositoryAsync(local);
+            Check(model.Changes.Count == 0 && model.CommitMessage == "上传仓库的草稿", "切回首帧保留草稿且不再显示已提交的改动");
+            await WaitWorkspaceReadsAsync(model);
         }
         finally
         {

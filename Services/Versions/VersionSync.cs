@@ -27,7 +27,8 @@ public sealed partial class GitRepositoryService
             case "none": return new("本地与远程提交已一致");
             case "push":
                 if (state.Behind is > 0) throw new InvalidOperationException("远程存在本地尚未包含的提交，请先更新或合并后再推送。");
-                await Run(root, "push", "--set-upstream", state.RemoteName, "HEAD:refs/heads/" + destination.Name);
+                await Run(root, await WithServiceCloudProxyAsync(root, state.RemoteName,
+                    ["push", "--set-upstream", state.RemoteName, "HEAD:refs/heads/" + destination.Name]));
                 AppLog.Write("本地版本已推送到远程");
                 return new("本地版本已推送");
             case "pull":

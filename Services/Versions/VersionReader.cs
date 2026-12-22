@@ -104,7 +104,8 @@ public sealed partial class GitRepositoryService
     public async Task FetchVersionsAsync(string root, string remote, CancellationToken cancellationToken = default, bool createMissing = false)
     {
         if (string.IsNullOrWhiteSpace(remote)) throw new InvalidOperationException("请先设置远程仓库。");
-        string[] arguments = ["fetch", "--prune", remote, "+refs/heads/*:refs/remotes/" + remote + "/*"];
+        var arguments = await WithServiceCloudProxyAsync(root, remote,
+            ["fetch", "--prune", remote, "+refs/heads/*:refs/remotes/" + remote + "/*"], cancellationToken);
         var result = await Runner.RunAsync(root, arguments, allowFailure: true, cancellationToken: cancellationToken);
         if (result.ExitCode != 0)
         {

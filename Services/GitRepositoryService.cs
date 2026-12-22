@@ -55,7 +55,13 @@ public sealed partial class GitRepositoryService(GitRunner runner, GitHub.GitHub
         ValidateRemote(url);
         if (Directory.Exists(destination) && Directory.EnumerateFileSystemEntries(destination).Any()) throw new InvalidOperationException("克隆目标必须是空目录。");
         List<string> arguments = [];
-        if (proxyUrl is not null) { ServiceCloud.ServiceCloudClient.ParseProxy(proxyUrl); arguments.AddRange(["-c", "http.proxy=" + proxyUrl.Trim()]); }
+        var cloud = CloudOptions();
+        if (IsCloudHttpUrl(url, cloud)) proxyUrl = cloud.ProxyUrl;
+        if (proxyUrl is not null)
+        {
+            ServiceCloud.ServiceCloudClient.ParseProxy(proxyUrl);
+            arguments.AddRange(["-c", "remote.origin.proxy=" + proxyUrl.Trim(), "-c", "http.proxy=" + proxyUrl.Trim()]);
+        }
         if (credentialUsername is not null)
         {
             string authority = new Uri(url).GetLeftPart(UriPartial.Authority);

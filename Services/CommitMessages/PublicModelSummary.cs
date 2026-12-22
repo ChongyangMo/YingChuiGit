@@ -18,19 +18,7 @@ public sealed class PublicModelSummary(GitRepositoryService git, SettingsStore s
                 var reply = await AntigravityClient.GenerateAsync(antigravity, agyExecutable, content, token, systemPrompt: prompt);
                 return new(reply.Message, "Antigravity", reply.Cost);
             }
-            catch (Exception ex) when (CanFallback(ex, token)) { AppLog.Write("Antigravity 总结失败，尝试 Claude：" + AppLog.Clean(ex.Message)); }
-        }
-        var claude = settings.Value.Claude;
-        if (claude.Enabled && ClaudeClient.FindExecutable() is { } claudeExecutable
-            && await ClaudeClient.IsLoggedInAsync(claudeExecutable, token))
-        {
-            await routing.EnsureAsync(roots, SummaryModelTarget.PublicModels, token);
-            try
-            {
-                var reply = await ClaudeClient.GenerateAsync(claude, claudeExecutable, content, token, systemPrompt: prompt);
-                return new(reply.Message, "Claude", reply.Cost);
-            }
-            catch (Exception ex) when (CanFallback(ex, token)) { AppLog.Write("Claude 总结失败，尝试 Codex：" + AppLog.Clean(ex.Message)); }
+            catch (Exception ex) when (CanFallback(ex, token)) { AppLog.Write("Antigravity 总结失败，尝试 Codex：" + AppLog.Clean(ex.Message)); }
         }
         var codex = settings.Value.Codex;
         if (codex.Enabled && CodexClient.FindExecutable(codex) is { } codexExecutable
@@ -47,7 +35,7 @@ public sealed class PublicModelSummary(GitRepositoryService git, SettingsStore s
         await routing.EnsureAsync(roots, SummaryModelTarget.PublicModels, token);
         token.ThrowIfCancellationRequested();
         var options = settings.Value.Qwen;
-        string key = QwenCredentials.Read(options) ?? throw new InvalidOperationException("外网没有可用的大模型，请登录 Antigravity、Claude、Codex，或在“设置 → AI 总结”中填写千问 API Key。");
+        string key = QwenCredentials.Read(options) ?? throw new InvalidOperationException("外网没有可用的大模型，请登录 Antigravity、Codex，或在“设置 → AI 总结”中填写千问 API Key。");
         var qwen = await QwenClient.GenerateAsync(options, key, content, token, prompt);
         return new(qwen.Message, "千问", qwen.Cost);
     }

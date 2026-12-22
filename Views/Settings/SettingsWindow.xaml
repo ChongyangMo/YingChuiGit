@@ -414,7 +414,7 @@
                     <!-- ==================== 3. AI 总结 ==================== -->
                     <StackPanel Visibility="{Binding IsAiSection, Converter={StaticResource BoolVisibility}}">
                         <TextBlock Text="AI 总结" Style="{StaticResource SectionHeading}" />
-                        <TextBlock Text="公网仓库按 Antigravity → Claude → Codex → 千问 顺位自动生成提交说明与同名仓库分析；内网及服务云仓库始终仅使用本地规则，绝不向公网发送代码。" Style="{StaticResource SectionLead}" />
+                        <TextBlock Text="公网仓库按 Antigravity → Codex → 千问 顺位自动生成提交说明与同名仓库分析；内网及服务云仓库始终仅使用本地规则，绝不向公网发送代码。" Style="{StaticResource SectionLead}" />
 
                         <!-- 总开关与实时顺位 -->
                         <Border Style="{StaticResource SettingsCard}">
@@ -429,6 +429,7 @@
                                 <Border Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="12,9">
                                     <TextBlock Text="{Binding ProviderOrderSummary}" FontSize="12" TextWrapping="Wrap" LineHeight="19" />
                                 </Border>
+                                <TextBlock Text="{Binding AutomaticSummaryHint}" Style="{StaticResource SubHint}" TextWrapping="Wrap" Margin="0,8,0,0" />
                             </StackPanel>
                         </Border>
 
@@ -470,34 +471,11 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- Claude Code -->
-                        <Border Style="{StaticResource SettingsCard}">
-                            <StackPanel>
-                                <DockPanel Margin="0,0,0,10">
-                                    <TextBlock DockPanel.Dock="Right" Text="外网优先级 2" Style="{StaticResource SubHint}" VerticalAlignment="Center" />
-                                    <CheckBox Content="启用 Claude Code 通道" FontWeight="SemiBold" IsChecked="{Binding ClaudeEnabled}" />
-                                </DockPanel>
-                                <Grid IsEnabled="{Binding ClaudeEnabled}">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="96" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="16" />
-                                        <ColumnDefinition Width="86" />
-                                        <ColumnDefinition Width="90" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="模型名称" Style="{StaticResource RowLabel}" />
-                                    <TextBox Grid.Column="1" Text="{Binding ClaudeModel, UpdateSourceTrigger=PropertyChanged}" />
-                                    <TextBlock Grid.Column="3" Text="超时（秒）" Style="{StaticResource RowLabel}" />
-                                    <TextBox Grid.Column="4" Text="{Binding ClaudeTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" />
-                                </Grid>
-                            </StackPanel>
-                        </Border>
-
                         <!-- Codex -->
                         <Border Style="{StaticResource SettingsCard}">
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,10">
-                                    <TextBlock DockPanel.Dock="Right" Text="外网优先级 3" Style="{StaticResource SubHint}" VerticalAlignment="Center" />
+                                    <TextBlock DockPanel.Dock="Right" Text="外网优先级 2" Style="{StaticResource SubHint}" VerticalAlignment="Center" />
                                     <CheckBox Content="启用 Codex 通道" FontWeight="SemiBold" IsChecked="{Binding CodexEnabled}" />
                                 </DockPanel>
                                 <StackPanel IsEnabled="{Binding CodexEnabled}">
@@ -537,7 +515,7 @@
                         <Border Style="{StaticResource SettingsCard}">
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,10">
-                                    <TextBlock DockPanel.Dock="Right" Text="外网优先级 4（兜底）" Style="{StaticResource SubHint}" VerticalAlignment="Center" />
+                                    <TextBlock DockPanel.Dock="Right" Text="外网优先级 3（兜底）" Style="{StaticResource SubHint}" VerticalAlignment="Center" />
                                     <TextBlock Text="千问（阿里云百炼）" Style="{StaticResource GroupHeader}" Margin="0" />
                                 </DockPanel>
                                 <Grid Margin="0,0,0,8">

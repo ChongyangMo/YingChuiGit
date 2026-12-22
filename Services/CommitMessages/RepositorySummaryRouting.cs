@@ -15,7 +15,7 @@ public sealed class RepositorySummaryRouting(GitRepositoryService git, SettingsS
             if (await policy.ExternalModelBlockReasonAsync(root, token) is { } reason)
                 return new(SummaryModelTarget.LocalRules, reason);
         }
-        return new(SummaryModelTarget.PublicModels, "公网仓库，Antigravity → Claude → Codex → 千问");
+        return new(SummaryModelTarget.PublicModels, "公网仓库，Antigravity → Codex → 千问");
     }
 
     public async Task EnsureAsync(IEnumerable<string> roots, SummaryModelTarget expected, CancellationToken token)

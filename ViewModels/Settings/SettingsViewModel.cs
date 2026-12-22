@@ -91,9 +91,6 @@ public sealed class SettingsViewModel : ObservableObject
     private string _antigravityModel;
     private string _antigravityExecutablePath;
     private string _antigravityTimeoutSeconds;
-    private bool _claudeEnabled;
-    private string _claudeModel;
-    private string _claudeTimeoutSeconds;
     private bool _codexEnabled;
     private string _codexModel;
     private string _codexReasoningEffort;
@@ -200,9 +197,6 @@ public sealed class SettingsViewModel : ObservableObject
     public string AntigravityModel { get => _antigravityModel; set => Set(ref _antigravityModel, value); }
     public string AntigravityExecutablePath { get => _antigravityExecutablePath; set => Set(ref _antigravityExecutablePath, value); }
     public string AntigravityTimeoutSeconds { get => _antigravityTimeoutSeconds; set => Set(ref _antigravityTimeoutSeconds, value); }
-    public bool ClaudeEnabled { get => _claudeEnabled; set { if (Set(ref _claudeEnabled, value)) UpdateNavSummaries(); } }
-    public string ClaudeModel { get => _claudeModel; set => Set(ref _claudeModel, value); }
-    public string ClaudeTimeoutSeconds { get => _claudeTimeoutSeconds; set => Set(ref _claudeTimeoutSeconds, value); }
     public bool CodexEnabled { get => _codexEnabled; set { if (Set(ref _codexEnabled, value)) UpdateNavSummaries(); } }
     public string CodexModel { get => _codexModel; set => Set(ref _codexModel, value); }
     public string CodexReasoningEffort { get => _codexReasoningEffort; set => Set(ref _codexReasoningEffort, value); }
@@ -215,7 +209,8 @@ public sealed class SettingsViewModel : ObservableObject
     public string QwenMaxOutputTokens { get => _qwenMaxOutputTokens; set => Set(ref _qwenMaxOutputTokens, value); }
     public string QwenTimeoutSeconds { get => _qwenTimeoutSeconds; set => Set(ref _qwenTimeoutSeconds, value); }
     public string PublicGitHostsText { get => _publicGitHostsText; set => Set(ref _publicGitHostsText, value); }
-    public string QwenApiKeyHint => _hasStoredQwenKey ? "已保存在 Windows 凭据管理器中（留空保持不变）" : "未填写（仅在 Claude、Codex 不可用时作为兜底）";
+    public string AutomaticSummaryHint => $"提交时，改动超过 {CommitMessageGenerator.MaxAutomaticBatches} 批会改用本地规则。大批量改动可在提交前点击“自动总结”。";
+    public string QwenApiKeyHint => _hasStoredQwenKey ? "已保存在 Windows 凭据管理器中（留空保持不变）" : "未填写（仅在 Antigravity、Codex 不可用时作为兜底）";
 
     // GitHub 与服务云属性
     public bool GitHubAutoCreate { get => _gitHubAutoCreate; set { if (Set(ref _gitHubAutoCreate, value)) UpdateNavSummaries(); } }
@@ -291,9 +286,6 @@ public sealed class SettingsViewModel : ObservableObject
         if (!AntigravityModels.Contains(_antigravityModel)) AntigravityModels.Insert(0, _antigravityModel);
         _antigravityExecutablePath = s.Antigravity.ExecutablePath;
         _antigravityTimeoutSeconds = s.Antigravity.TimeoutSeconds.ToString();
-        _claudeEnabled = s.Claude.Enabled;
-        _claudeModel = s.Claude.Model;
-        _claudeTimeoutSeconds = s.Claude.TimeoutSeconds.ToString();
         _codexEnabled = s.Codex.Enabled;
         _codexModel = s.Codex.Model;
         _codexReasoningEffort = ReasoningEfforts.Contains(s.Codex.ReasoningEffort) ? s.Codex.ReasoningEffort : "low";
@@ -354,7 +346,7 @@ public sealed class SettingsViewModel : ObservableObject
 
         NavItems[2].Summary = !AiEnabled
             ? "已关闭（本地规则）"
-            : string.Join(" → ", new[] { AntigravityEnabled ? "Antigravity" : null, ClaudeEnabled ? "Claude" : null, CodexEnabled ? "Codex" : null, "千问" }.Where(x => x is not null));
+            : string.Join(" → ", new[] { AntigravityEnabled ? "Antigravity" : null, CodexEnabled ? "Codex" : null, "千问" }.Where(x => x is not null));
 
         NavItems[3].Summary = GitHubAutoCreate ? "GitHub 自动建仓开" : "GitHub 手动建仓";
         NavItems[4].Summary = $"发现{(DiscoveryEnabled ? "开" : "关")} · 远端 {(RemoteHostsEnabled ? RemoteHosts.Count(h => h.Enabled) : 0)} 台";
@@ -430,9 +422,8 @@ public sealed class SettingsViewModel : ObservableObject
         {
             var qwen = BuildDraftQwenOptions();
             var antigravity = new AntigravityOptions { Enabled = AntigravityEnabled, Model = AntigravityModel.Trim(), ExecutablePath = AntigravityExecutablePath.Trim(), TimeoutSeconds = ParseOr(AntigravityTimeoutSeconds, 90) };
-            var claude = new ClaudeOptions { Enabled = ClaudeEnabled, Model = ClaudeModel.Trim(), TimeoutSeconds = ParseOr(ClaudeTimeoutSeconds, 90) };
             var codex = new CodexOptions { Enabled = CodexEnabled, Model = CodexModel.Trim(), ReasoningEffort = CodexReasoningEffort, ExecutablePath = CodexExecutablePath.Trim(), TimeoutSeconds = ParseOr(CodexTimeoutSeconds, 90) };
-            ProviderOrderSummary = await SummaryProviderOrder.DescribeAsync(qwen, claude, token, codex, antigravity);
+            ProviderOrderSummary = await SummaryProviderOrder.DescribeAsync(qwen, token, codex, antigravity);
         }
         catch (Exception ex)
         {
@@ -505,9 +496,6 @@ public sealed class SettingsViewModel : ObservableObject
             };
             if (antigravity.Enabled) antigravity.Validate();
 
-            int claudeTimeout = ParseRange(ClaudeTimeoutSeconds, 10, 600, "Claude 超时");
-            if (ClaudeEnabled && string.IsNullOrWhiteSpace(ClaudeModel))
-                throw new InvalidOperationException("请填写 Claude 模型名称。");
 
             int codexTimeout = ParseRange(CodexTimeoutSeconds, 10, 600, "Codex 超时");
             var codex = new CodexOptions
@@ -548,10 +536,9 @@ public sealed class SettingsViewModel : ObservableObject
                 QwenCredentials.Save(qwen, qwenApiKey.Trim());
                 _hasStoredQwenKey = true;
             }
-            var claude = new ClaudeOptions { Enabled = ClaudeEnabled, Model = ClaudeModel.Trim(), TimeoutSeconds = claudeTimeout };
-            if (qwen.Enabled && !SummaryProviderOrder.AntigravityInstalled(antigravity) && !SummaryProviderOrder.ClaudeInstalled(claude) && !SummaryProviderOrder.CodexInstalled(codex)
+            if (qwen.Enabled && !SummaryProviderOrder.AntigravityInstalled(antigravity) && !SummaryProviderOrder.CodexInstalled(codex)
                 && QwenCredentials.Read(qwen) is not { Length: > 0 })
-                throw new InvalidOperationException("已启用大模型总结，但未检测到 Antigravity/Claude/Codex 且未配置千问 API Key。");
+                throw new InvalidOperationException("已启用大模型总结，但未检测到 Antigravity/Codex 且未配置千问 API Key。");
 
             // 开机自启动
             if (StartupAvailable && StartupEnabled != _initialStartupEnabled)
@@ -577,7 +564,6 @@ public sealed class SettingsViewModel : ObservableObject
 
             // AI
             s.Antigravity = antigravity;
-            s.Claude = claude;
             s.Codex = codex;
             s.Qwen = qwen;
 

@@ -8,6 +8,7 @@ public sealed class QwenUsageSummary(IReadOnlyList<QwenUsageEntry> entries)
 {
     public string Calls => entries.Count.ToString("N0");
     public string Providers => entries.Count == 0 ? "" : string.Join(" · ", new[] { QwenUsageEntry.AntigravityProvider, QwenUsageEntry.ClaudeProvider, QwenUsageEntry.CodexProvider, QwenUsageEntry.QwenProvider }
+        .Where(provider => provider != QwenUsageEntry.ClaudeProvider || entries.Any(entry => entry.ProviderLabel == provider))
         .Select(provider => $"{provider} {entries.Count(entry => entry.ProviderLabel == provider):N0}"));
     public string Input => Tokens(entry => entry.InputTokens);
     public string Output => Tokens(entry => entry.OutputTokens);

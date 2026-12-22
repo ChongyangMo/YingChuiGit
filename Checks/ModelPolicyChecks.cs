@@ -20,13 +20,13 @@ internal static partial class Program
             try
             {
                 var settings = new SettingsStore();
-                string note = await SummaryProviderOrder.DescribeAsync(settings.Value.Qwen, settings.Value.Claude, default, settings.Value.Codex, settings.Value.Antigravity);
+                string note = await SummaryProviderOrder.DescribeAsync(settings.Value.Qwen, default, settings.Value.Codex, settings.Value.Antigravity);
                 Check(note.Contains("内网：本地规则") && note.Contains("外网：Antigravity")
-                    && note.IndexOf("Claude", StringComparison.Ordinal) > note.IndexOf("Antigravity", StringComparison.Ordinal)
-                    && note.IndexOf("Codex", StringComparison.Ordinal) > note.IndexOf("Claude", StringComparison.Ordinal)
+                    && !note.Contains("Claude", StringComparison.Ordinal)
+                    && note.IndexOf("Codex", StringComparison.Ordinal) > note.IndexOf("Antigravity", StringComparison.Ordinal)
                     && note.IndexOf("千问", StringComparison.Ordinal) > note.IndexOf("Codex", StringComparison.Ordinal), "真实设置同时显示内网规则和外网模型顺位");
                 Console.WriteLine(note);
-                var window = new QwenSettingsWindow(settings.Value.Qwen, settings.Value.Claude, settings.Value.Codex, settings.Value.Antigravity)
+                var window = new QwenSettingsWindow(settings.Value.Qwen, settings.Value.Codex, settings.Value.Antigravity)
                 {
                     ShowInTaskbar = false, ShowActivated = false, Left = -30000, Top = -30000,
                     WindowStartupLocation = WindowStartupLocation.Manual
@@ -49,7 +49,12 @@ internal static partial class Program
         string root = CheckDirectories.Create("ModelPolicyChecks");
         Directory.CreateDirectory(root);
         await Git.InitializeAsync(root);
-        var settings = new SettingsStore(Path.Combine(root, "settings.json"));
+        string config = Path.Combine(root, "settings.json");
+        await File.WriteAllTextAsync(config, """{"Claude":{"Enabled":true},"Codex":{"Model":"test-codex"}}""");
+        var settings = new SettingsStore(config);
+        settings.Save();
+        Check(!File.ReadAllText(config).Contains("\"Claude\"") && settings.Value.Codex.Model == "test-codex",
+            "旧版设置忽略已移除的模型通道并保留其他通道配置");
         settings.Value.ServiceCloud.BaseUrl = "https://sdserver.luxvisions-inno.com";
         settings.Value.Qwen.Enabled = true;
         var policy = new RepositoryModelPolicy(Git, settings);
@@ -59,7 +64,7 @@ internal static partial class Program
         Check((await routing.ResolveAsync([root], default)).Target == SummaryModelTarget.LocalRules, "服务云仓库走本地规则");
         await Runner.RunAsync(root, ["remote", "set-url", "origin", "https://github.com/ChongyangMo/GitManager.git"]);
         Check(await policy.ExternalModelBlockReasonAsync(root, default) is null, "正常公网仓库继续允许模型");
-        Check((await routing.ResolveAsync([root], default)).Target == SummaryModelTarget.PublicModels, "公网仓库走 Claude、Codex 和千问");
+        Check((await routing.ResolveAsync([root], default)).Target == SummaryModelTarget.PublicModels, "公网仓库走 Antigravity、Codex 和千问");
         await Runner.RunAsync(root, ["remote", "add", "servicecloud", "https://github.com/ChongyangMo/GitManager.git"]);
         Check(await policy.ExternalModelBlockReasonAsync(root, default) is not null, "存在 servicecloud 远程时整个仓库不调用公网模型");
         await Runner.RunAsync(root, ["remote", "remove", "servicecloud"]);

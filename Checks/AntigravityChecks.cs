@@ -22,7 +22,6 @@ internal static partial class Program
         settings.Value.Qwen.Enabled = true;
         settings.Value.Antigravity.Enabled = true;
         settings.Value.Antigravity.Model = "gemini-4-hydrogen-low";
-        settings.Value.Claude.Enabled = false;
         settings.Value.Codex.Enabled = false;
 
         string? exe = AntigravityClient.FindExecutable(settings.Value.Antigravity);

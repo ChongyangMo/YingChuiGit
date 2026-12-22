@@ -43,7 +43,6 @@ internal static partial class Program
             if (args.Length == 2 && args[0] == "--locks") { Console.WriteLine(GitManager.Services.Repositories.Copies.DirectoryLocks.Inspect(args[1]).Describe()); return 0; }
             if (args.Length == 1 && args[0] == "--qwen-usage") { RunQwenUsageChecks(); return 0; }
             if (args.Length == 1 && args[0] == "--qwen-cost") { RunQwenCostChecks(); return 0; }
-            if (args.Length == 1 && args[0] == "--claude") { RunClaudeChecksAsync().GetAwaiter().GetResult(); return 0; }
             if (args.Length > 0 && args[0] == "--model-policy") { RunModelPolicyChecksAsync(args[1..]).GetAwaiter().GetResult(); return 0; }
             if (args is ["--model-routing-ui", var routingScreenshot]) { RenderModelRoutingSettings(routingScreenshot); return 0; }
             if (args.Length == 1 && args[0] == "--qwen") { RunQwenSummaryChecks(); return 0; }

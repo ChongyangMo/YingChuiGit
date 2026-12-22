@@ -10,7 +10,7 @@ internal static partial class Program
     private static async Task RunCodexLiveAsync(string repository, string[] paths)
     {
         var settings = new SettingsStore(Path.Combine(CheckDirectories.Create("CodexChecks"), "settings.json"));
-        settings.Value.Claude.Enabled = false;
+        settings.Value.Antigravity.Enabled = false;
         settings.Value.Codex = new();
         settings.Value.Qwen.Enabled = true;
         var options = settings.Value.Codex;
@@ -21,7 +21,7 @@ internal static partial class Program
         int before = QwenUsageStore.Default.Read().Entries.Count;
         var generator = new CommitMessageGenerator(Git, settings);
         var result = await generator.GenerateAsync(repository, files, default);
-        Check(result.Source == "Codex" && !string.IsNullOrWhiteSpace(result.Message), "Claude 关闭后由 Codex 接手真实总结");
+        Check(result.Source == "Codex" && !string.IsNullOrWhiteSpace(result.Message), "Antigravity 关闭后由 Codex 接手真实总结");
         var recorded = QwenUsageStore.Default.Read().Entries;
         Check(recorded.Count == before + 1 && recorded[0].Provider == QwenUsageEntry.CodexProvider
             && recorded[0].Model == options.Model && recorded[0].Result == "成功"

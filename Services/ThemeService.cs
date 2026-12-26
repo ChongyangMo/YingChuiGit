@@ -38,10 +38,38 @@ public static class ThemeService
     private static void Refresh()
     {
         IsDark = SelectedTheme == "Dark" || SelectedTheme == "System" && IsSystemDark();
-        var dictionaries = Application.Current.Resources.MergedDictionaries;
-        dictionaries[0] = new ResourceDictionary { Source = new Uri($"/GitManager;component/Themes/{(IsDark ? "Dark" : "Light")}.xaml", UriKind.Relative) };
-        foreach (Window window in Application.Current.Windows) ApplyTitleBar(window);
+        var app = Application.Current;
+        if (app is null) return;
+        var dictionaries = app.Resources.MergedDictionaries;
+        var next = new ResourceDictionary { Source = new Uri($"/GitManager;component/Themes/{(IsDark ? "Dark" : "Light")}.xaml", UriKind.Relative) };
+        int targetIndex = -1;
+        for (int i = dictionaries.Count - 1; i >= 0; i--)
+        {
+            if (!IsThemeDictionary(dictionaries[i])) continue;
+            if (targetIndex < 0)
+            {
+                dictionaries[i] = next;
+                targetIndex = i;
+            }
+            else
+            {
+                dictionaries.RemoveAt(i);
+            }
+        }
+        if (targetIndex < 0) dictionaries.Insert(0, next);
+        foreach (Window window in app.Windows) ApplyTitleBar(window);
         Changed?.Invoke();
+    }
+
+    private static bool IsThemeDictionary(ResourceDictionary dictionary)
+    {
+        string? source = dictionary.Source?.OriginalString;
+        if (string.IsNullOrWhiteSpace(source)) return false;
+        string normalized = source.Replace('\\', '/');
+        return normalized.Equals("Themes/Dark.xaml", StringComparison.OrdinalIgnoreCase)
+            || normalized.Equals("Themes/Light.xaml", StringComparison.OrdinalIgnoreCase)
+            || normalized.EndsWith("/Themes/Dark.xaml", StringComparison.OrdinalIgnoreCase)
+            || normalized.EndsWith("/Themes/Light.xaml", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsSystemDark()

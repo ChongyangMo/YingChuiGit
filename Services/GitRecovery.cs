@@ -18,7 +18,7 @@ public sealed partial class GitRepositoryService
     {
         await EnsureNoOperationAsync(root);
         if ((await ReadChangesAsync(root)).Any(file => file.IsConflict)) throw new InvalidOperationException("仓库存在冲突，无法创建完整恢复点，请先解决冲突。");
-        await Run(root, "cat-file", "-e", commit + "^{commit}");
+        await Run(root, "cat-file", "-e", "--end-of-options", commit + "^{commit}");
         await CheckIgnoredCollisionsAsync(root, commit, path);
         string[] paths = path is null ? ["."] : [path];
         string before = (await Run(root, "rev-parse", "HEAD")).Output.Trim();
@@ -50,9 +50,11 @@ public sealed partial class GitRepositoryService
 
     public async Task ApplyRecoveryPointAsync(string root, string hash)
     {
+        if (string.IsNullOrWhiteSpace(hash) || hash.StartsWith('-') || hash.Any(char.IsControl))
+            throw new InvalidOperationException("无效的恢复点标识。");
         await EnsureNoOperationAsync(root);
         if ((await ReadChangesAsync(root)).Count > 0) throw new InvalidOperationException("请先提交或处理当前修改，再取回恢复点。");
-        await Run(root, "stash", "apply", "--index", hash);
+        await Run(root, "stash", "apply", "--index", hash.Trim());
         AppLog.Write("已取回恢复点，原记录继续保留");
     }
 

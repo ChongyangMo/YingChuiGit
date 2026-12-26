@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using GitManager.Models;
+using GitManager.Services.Processes;
 
 namespace GitManager.Services.Remote;
 
@@ -109,15 +110,29 @@ public sealed class RemoteSshRunner(Func<RemoteHostsOptions> optionsAccessor, Ca
 
         // 优先使用局域网发现的实时地址；若连接失败（255）且用了缓存地址，失效缓存并按默认配置重试一次。
         var cached = RemoteEndpointDiscovery.TryGetCachedEndpoint(alias);
-        var result = await RunWithSlotAsync(ssh, options, host, cached, remoteCommand, timeout ?? TimeSpan.FromSeconds(60),
-            cancellationToken, strictUtf8, standardInput, binaryOutput, tunnel).ConfigureAwait(false);
-
-        if (result.ExitCode == 255 && cached is not null)
+        var effectiveTunnel = tunnel;
+        GitResult result = default!;
+        for (int tunnelAttempt = 0; tunnelAttempt < 3; tunnelAttempt++)
         {
-            RemoteEndpointDiscovery.InvalidateEndpoint(alias);
-            AppLog.Write($"远端主机 {host.EffectiveLabel} 缓存地址 {cached.Address} 连接失败，改用默认 SSH 配置重试");
-            result = await RunWithSlotAsync(ssh, options, host, null, remoteCommand, timeout ?? TimeSpan.FromSeconds(60),
-                cancellationToken, strictUtf8, standardInput, binaryOutput, tunnel).ConfigureAwait(false);
+            result = await RunWithSlotAsync(ssh, options, host, cached, remoteCommand, timeout ?? TimeSpan.FromSeconds(60),
+                cancellationToken, strictUtf8, standardInput, binaryOutput, effectiveTunnel).ConfigureAwait(false);
+            if (result.ExitCode == 255 && cached is not null && !IsPortForwardFailure(result.Error))
+            {
+                RemoteEndpointDiscovery.InvalidateEndpoint(alias);
+                AppLog.Write($"远端主机 {host.EffectiveLabel} 缓存地址 {cached.Address} 连接失败，改用默认 SSH 配置重试");
+                cached = null;
+                result = await RunWithSlotAsync(ssh, options, host, null, remoteCommand, timeout ?? TimeSpan.FromSeconds(60),
+                    cancellationToken, strictUtf8, standardInput, binaryOutput, effectiveTunnel).ConfigureAwait(false);
+            }
+            if (result.ExitCode == 255 && effectiveTunnel is not null && IsPortForwardFailure(result.Error) && tunnelAttempt < 2)
+            {
+                int nextPort = NextForwardPort();
+                remoteCommand = remoteCommand.Replace($"127.0.0.1:{effectiveTunnel.RemotePort}", $"127.0.0.1:{nextPort}", StringComparison.Ordinal);
+                effectiveTunnel = effectiveTunnel with { RemotePort = nextPort };
+                AppLog.Write($"远端反向代理端口冲突，切换至端口 {nextPort} 重试");
+                continue;
+            }
+            break;
         }
 
         if (result.ExitCode == 255 && !allowFailure)
@@ -130,15 +145,30 @@ public sealed class RemoteSshRunner(Func<RemoteHostsOptions> optionsAccessor, Ca
         return result;
     }
 
+    private static bool IsPortForwardFailure(string error) =>
+        !string.IsNullOrWhiteSpace(error) && (error.Contains("port forwarding failed", StringComparison.OrdinalIgnoreCase)
+            || error.Contains("cannot listen to port", StringComparison.OrdinalIgnoreCase));
+
+    private static int NextForwardPort() => 18950 + ((Interlocked.Increment(ref _forwardPortCounter) & 0x7FFFFFFF) % 50);
+
     private async Task<RemoteHttpAuth?> TryResolveHttpAuthAsync(string root, string[] args, CancellationToken token)
     {
         try
         {
+            var (alias, _) = RemoteRepositoryPath.Parse(root);
+            var host = ResolveHost(alias);
+            if (RemoteEndpointDiscovery.TryGetCachedEndpoint(alias) is not null && string.IsNullOrWhiteSpace(host.HostKeyAlias))
+            {
+                AppLog.Write($"远端主机 {host.EffectiveLabel} 未固定 HostKeyAlias 且使用动态发现地址，跳过本机 HTTPS 凭据透传");
+                return null;
+            }
             string? remoteName = RemoteGitCredentials.ExtractRemoteName(args);
             if (string.IsNullOrWhiteSpace(remoteName)) return null;
+            bool isPush = RemoteGitCredentials.IsPushCommand(args);
+            string[] getUrlArgs = isPush ? ["remote", "get-url", "--push", remoteName] : ["remote", "get-url", remoteName];
             string remoteUrl = remoteName.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
                 ? remoteName
-                : (await RunGitAsync(root, ["remote", "get-url", "--push", remoteName], allowFailure: true, cancellationToken: token).ConfigureAwait(false)).Output.Trim();
+                : (await RunGitAsync(root, getUrlArgs, allowFailure: true, cancellationToken: token).ConfigureAwait(false)).Output.Trim();
             if (!remoteUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return null;
             return await LocalHttpAuthResolver!(remoteUrl, token).ConfigureAwait(false);
         }
@@ -183,14 +213,13 @@ public sealed class RemoteSshRunner(Func<RemoteHostsOptions> optionsAccessor, Ca
                 if (systemProxy is not null && systemProxy != probe)
                     candidate = systemProxy.AbsoluteUri;
             }
-            catch { }
+            catch (Exception ex) when (ex is UriFormatException or NotSupportedException or InvalidOperationException) { }
         }
         if (string.IsNullOrWhiteSpace(candidate) || !TryParseLoopbackProxyUri(candidate, out string scheme, out string localHost, out int localPort))
             return null;
         if (!await IsLocalPortOpenAsync(localHost, localPort, token).ConfigureAwait(false))
             return null;
-        int offset = (Interlocked.Increment(ref _forwardPortCounter) & 0x7FFFFFFF) % 50;
-        int remotePort = 18950 + offset;
+        int remotePort = NextForwardPort();
         return new(remotePort, localHost, localPort, scheme);
     }
 
@@ -227,7 +256,24 @@ public sealed class RemoteSshRunner(Func<RemoteHostsOptions> optionsAccessor, Ca
             await client.ConnectAsync(host, port, timeout.Token).ConfigureAwait(false);
             return client.Connected;
         }
-        catch { return false; }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is SocketException or OperationCanceledException or ObjectDisposedException) { return false; }
+    }
+
+    private static string ValidateSshValue(string value, string fieldName)
+    {
+        string trimmed = value.Trim();
+        if (trimmed.Length == 0 || trimmed.StartsWith('-') || trimmed.Any(char.IsControl))
+            throw new InvalidOperationException($"无效的 SSH {fieldName}配置。");
+        return trimmed;
+    }
+
+    private static string ValidateSshOptionValue(string value, string fieldName)
+    {
+        string trimmed = ValidateSshValue(value, fieldName);
+        if (trimmed.IndexOfAny(['\r', '\n', '\0']) >= 0)
+            throw new InvalidOperationException($"无效的 SSH {fieldName}配置。");
+        return trimmed;
     }
 
     private RemoteHostProfile ResolveHost(string alias) =>
@@ -266,11 +312,11 @@ public sealed class RemoteSshRunner(Func<RemoteHostsOptions> optionsAccessor, Ca
             }
             if (!string.IsNullOrWhiteSpace(host.HostKeyAlias))
             {
-                start.ArgumentList.Add("-o"); start.ArgumentList.Add($"HostKeyAlias={host.HostKeyAlias.Trim()}");
+                start.ArgumentList.Add("-o"); start.ArgumentList.Add($"HostKeyAlias={ValidateSshOptionValue(host.HostKeyAlias, "HostKeyAlias")}");
             }
             if (discovered is not null)
             {
-                start.ArgumentList.Add("-o"); start.ArgumentList.Add($"HostName={discovered.Address}");
+                start.ArgumentList.Add("-o"); start.ArgumentList.Add($"HostName={ValidateSshOptionValue(discovered.Address, "HostName")}");
                 if (discovered.SshPort is > 0 and <= 65535)
                 {
                     start.ArgumentList.Add("-p"); start.ArgumentList.Add(discovered.SshPort.ToString());
@@ -282,52 +328,23 @@ public sealed class RemoteSshRunner(Func<RemoteHostsOptions> optionsAccessor, Ca
             }
             if (!string.IsNullOrWhiteSpace(host.User))
             {
-                start.ArgumentList.Add("-l"); start.ArgumentList.Add(host.User.Trim());
+                start.ArgumentList.Add("-l"); start.ArgumentList.Add(ValidateSshValue(host.User, "用户名"));
             }
             if (!string.IsNullOrWhiteSpace(host.IdentityFile))
             {
-                start.ArgumentList.Add("-i"); start.ArgumentList.Add(host.IdentityFile.Trim());
+                start.ArgumentList.Add("-i"); start.ArgumentList.Add(ValidateSshValue(host.IdentityFile, "密钥路径"));
             }
-            start.ArgumentList.Add(host.EffectiveSshHost);
+            start.ArgumentList.Add("--");
+            start.ArgumentList.Add(ValidateSshValue(host.EffectiveSshHost, "主机地址"));
             start.ArgumentList.Add(remoteCommand);
 
-            using var process = new Process { StartInfo = start };
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime);
-            timeout.CancelAfter(timeoutDuration);
-            process.Start();
-            using var cancellation = timeout.Token.Register(() =>
-            {
-                try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
-                catch (InvalidOperationException) { }
-                catch (System.ComponentModel.Win32Exception) { }
-            });
-            Task<string> output = process.StandardOutput.ReadToEndAsync(timeout.Token);
-            Task<string> error = process.StandardError.ReadToEndAsync(timeout.Token);
-            Task input = WriteInputAsync();
-            async Task WriteInputAsync()
-            {
-                try
-                {
-                    if (standardInput is not null)
-                        await process.StandardInput.WriteAsync(standardInput.AsMemory(), timeout.Token).ConfigureAwait(false);
-                }
-                finally { process.StandardInput.Close(); }
-            }
-            try
-            {
-                await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-                await input.ConfigureAwait(false);
-                return new(process.ExitCode, await output.ConfigureAwait(false), AppLog.Clean(await error.ConfigureAwait(false)));
-            }
-            catch (OperationCanceledException)
-            {
-                if (!process.HasExited) process.Kill(entireProcessTree: true);
-                await process.WaitForExitAsync().ConfigureAwait(false);
-                try { await Task.WhenAll(output, error, input).ConfigureAwait(false); } catch (OperationCanceledException) { }
-                cancellationToken.ThrowIfCancellationRequested();
-                lifetime.ThrowIfCancellationRequested();
-                throw new TimeoutException($"远端主机 {host.EffectiveLabel} 操作超时，请检查局域网连接或 SSH 状态。");
-            }
+            return await ExternalProcessRunner.RunAsync(
+                start,
+                timeoutDuration,
+                cancellationToken,
+                lifetime,
+                standardInput,
+                $"远端主机 {host.EffectiveLabel} 操作超时，请检查局域网连接或 SSH 状态。").ConfigureAwait(false);
         }
         finally { Slots.Release(); }
     }

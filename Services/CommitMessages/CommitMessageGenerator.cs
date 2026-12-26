@@ -20,14 +20,18 @@ public sealed class CommitMessageGenerator(GitRepositoryService git, SettingsSto
         var reader = new CommitContentReader(git);
         var content = await reader.ReadAsync(root, selected, options, token);
         var cache = new CommitSummaryCache(Path.Combine(Path.GetDirectoryName(settings.FilePath)!, "commit-summary-cache"));
-        string agyKey = CommitSummaryCache.AntigravityKey(root, settings.Value.Antigravity, content);
-        string codexKey = CommitSummaryCache.CodexKey(root, settings.Value.Codex, content);
+        string contentHash = CommitSummaryCache.ContentHash(content);
+        string? agyKey = settings.Value.Antigravity.Enabled ? CommitSummaryCache.AntigravityKey(root, settings.Value.Antigravity, content, contentHash) : null;
+        string? codexKey = settings.Value.Codex.Enabled ? CommitSummaryCache.CodexKey(root, settings.Value.Codex, content, contentHash) : null;
         string? qwenKey = null;
-        try { qwenKey = CommitSummaryCache.Key(root, options, content); }
+        try { qwenKey = CommitSummaryCache.Key(root, options, content, contentHash); }
         catch (InvalidOperationException) { }
-        string? message = cache.Read(agyKey) ?? cache.Read(codexKey) ?? (qwenKey is null ? null : cache.Read(qwenKey));
+        string? message = (agyKey is null ? null : cache.Read(agyKey))
+            ?? (codexKey is null ? null : cache.Read(codexKey))
+            ?? (qwenKey is null ? null : cache.Read(qwenKey));
         bool cached = message is not null;
-        string source = "本地缓存", cacheKey = agyKey;
+        string source = "本地缓存";
+        string? cacheKey = agyKey ?? codexKey ?? qwenKey;
         QwenCostEstimate cost = QwenCostEstimate.Local;
         if (!cached)
         {
@@ -35,14 +39,15 @@ public sealed class CommitMessageGenerator(GitRepositoryService git, SettingsSto
             var reply = await CommitBatchSummary.GenerateAsync(content, options.MaxInputCharacters,
                 (text, prompt, cancellation) => provider.GenerateAsync([root], text, cancellation, prompt), token);
             (message, cost, source) = (reply.Message, reply.Cost, reply.Source);
-            cacheKey = source switch { "Antigravity" => agyKey, "Codex" => codexKey, _ => qwenKey! };
+            cacheKey = source switch { "Antigravity" => agyKey, "Codex" => codexKey, _ => qwenKey };
+            // 仅在耗时的外部模型调用完成后重新读取，校验期间文件与路由未变化。
+            var current = await reader.ReadAsync(root, selected, options, token);
+            if (content.Fingerprint != current.Fingerprint) throw new InvalidOperationException("总结期间文件内容已变化，请重新总结或提交。");
+            await routing.EnsureAsync([root], SummaryModelTarget.PublicModels, token);
         }
-        var current = await reader.ReadAsync(root, selected, options, token);
-        if (content.Fingerprint != current.Fingerprint) throw new InvalidOperationException("总结期间文件内容已变化，请重新总结或提交。");
-        await routing.EnsureAsync([root], SummaryModelTarget.PublicModels, token);
         token.ThrowIfCancellationRequested();
-        if (!cached) cache.Save(cacheKey, message!);
-        else AppLog.Write("已复用本地总结缓存，无需再次调用接口，本次 ¥0");
+        if (!cached && cacheKey is not null) cache.Save(cacheKey, message!);
+        else if (cached) AppLog.Write("已复用本地总结缓存，无需再次调用接口，本次 ¥0");
         return new(message!, source, content.Fingerprint, cost);
     }
 
@@ -50,8 +55,6 @@ public sealed class CommitMessageGenerator(GitRepositoryService git, SettingsSto
     {
         var reader = new LocalCommitSummaryReader(git);
         var source = await reader.ReadAsync(root, selected, token);
-        var latest = await reader.ReadAsync(root, selected, token);
-        if (source.Fingerprint != latest.Fingerprint) throw new InvalidOperationException("改动已变化，请重新总结。");
         return new(LocalCommitSummary.Generate(source.Files), "本地规则", source.Fingerprint, QwenCostEstimate.Local);
     }
 }

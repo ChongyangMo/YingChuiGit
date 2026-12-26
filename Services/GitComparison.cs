@@ -12,7 +12,7 @@ public sealed partial class GitRepositoryService
     {
         try
         {
-            string before = hasHead ? await ReadBlobAsync(root, "HEAD", file.OriginalPath ?? file.Path) : string.Empty;
+            string before = hasHead && !file.IsUntracked ? await ReadBlobAsync(root, "HEAD", file.OriginalPath ?? file.Path) : string.Empty;
             string after;
             if (RemoteRepositoryPath.IsRemote(root))
             {
@@ -25,7 +25,7 @@ public sealed partial class GitRepositoryService
             }
             else
             {
-                string diskPath = Path.Combine(root, file.Path);
+                string diskPath = ResolveInsideRoot(root, file.Path);
                 after = File.Exists(diskPath) ? await ReadDiskTextAsync(diskPath) : string.Empty;
             }
             string patch = await CompareTextsAsync(before, after);
@@ -51,7 +51,7 @@ public sealed partial class GitRepositoryService
     private async Task<string> ReadBlobAsync(string root, string revision, string path)
     {
         string objectName = revision + ":" + path;
-        var size = await Runner.RunAsync(root, ["cat-file", "-s", objectName], true);
+        var size = await Runner.RunAsync(root, ["cat-file", "-s", "--end-of-options", objectName], true);
         if (size.ExitCode != 0)
         {
             var exists = await Runner.RunAsync(root, ["ls-tree", "-z", revision, "--", path], true);
@@ -59,12 +59,12 @@ public sealed partial class GitRepositoryService
             throw new InvalidOperationException("无法读取历史文件：" + path + "\n" + size.Error);
         }
         if (!long.TryParse(size.Output.Trim(), out long bytes) || bytes > PreviewLimit) throw new PreviewException("文件较大，请使用外部编辑器查看。");
-        if ((await Run(root, "cat-file", "-t", objectName)).Output.Trim() != "blob") throw new PreviewException("子模块或目录不显示文本差异。");
+        if ((await Run(root, "cat-file", "-t", "--end-of-options", objectName)).Output.Trim() != "blob") throw new PreviewException("子模块或目录不显示文本差异。");
         string content;
-        try { content = (await Runner.RunAsync(root, ["show", objectName], strictUtf8: true)).Output; }
+        try { content = (await Runner.RunAsync(root, ["show", "--end-of-options", objectName], strictUtf8: true)).Output; }
         catch (DecoderFallbackException) { throw new PreviewException("文件不是 UTF-8 文本，请使用外部编辑器查看。"); }
         if (content.Contains('\0')) throw new PreviewException("二进制文件不显示文本差异。");
-        return content;
+        return content.StartsWith('\uFEFF') ? content[1..] : content;
     }
 
     private static async Task<string> ReadDiskTextAsync(string path)
@@ -94,6 +94,10 @@ public sealed partial class GitRepositoryService
             if (result.ExitCode is not (0 or 1)) throw new InvalidOperationException("生成代码差异失败：" + result.Error);
             return result.Output;
         }
-        finally { Directory.Delete(directory, recursive: true); }
+        finally
+        {
+            try { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AppLog.Write("清理临时对比目录失败", ex); }
+        }
     }
 }

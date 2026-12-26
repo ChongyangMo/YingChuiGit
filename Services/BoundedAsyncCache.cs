@@ -35,9 +35,18 @@ internal sealed class BoundedAsyncCache<T>(int capacity, long maximumWeight, Fun
                     {
                         if (_entries.TryGetValue(key, out var current) && ReferenceEquals(current, entry))
                         {
-                            entry.Weight = Math.Max(0, weight(value));
-                            _totalWeight += entry.Weight;
-                            Trim();
+                            long entryWeight = Math.Max(0, weight(value));
+                            if (entryWeight > maximumWeight)
+                            {
+                                // 单条结果超过总预算时不缓存该项，避免把其他正常缓存项全部挤出。
+                                Remove(key, entry);
+                            }
+                            else
+                            {
+                                entry.Weight = entryWeight;
+                                _totalWeight += entry.Weight;
+                                Trim();
+                            }
                         }
                     }
                     return value;

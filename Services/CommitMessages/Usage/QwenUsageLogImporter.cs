@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
@@ -8,6 +9,8 @@ namespace GitManager.Services.CommitMessages.Usage;
 
 public static partial class QwenUsageLogImporter
 {
+    private static readonly ConcurrentDictionary<string, (long Length, long LastWriteTicks)> ImportedFiles = new(StringComparer.OrdinalIgnoreCase);
+
     public static int Import(QwenUsageStore store, string logsDirectory)
     {
         if (!Directory.Exists(logsDirectory)) return 0;
@@ -16,8 +19,12 @@ public static partial class QwenUsageLogImporter
         {
             string date = Path.GetFileNameWithoutExtension(path)["gitmanager-".Length..];
             if (!DateTime.TryParseExact(date, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)) continue;
+            string cacheKey = store.DirectoryPath + "\0" + path;
             try
             {
+                var info = new FileInfo(path);
+                var stamp = (info.Length, info.LastWriteTimeUtc.Ticks);
+                if (ImportedFiles.TryGetValue(cacheKey, out var previous) && previous == stamp) continue;
                 int lineNumber = 0;
                 foreach (string line in File.ReadLines(path))
                 {
@@ -51,6 +58,7 @@ public static partial class QwenUsageLogImporter
                         Cost = new(min, max ?? min, min.HasValue ? "历史日志中的预估费用，实际以账单为准" : "历史日志未记录费用")
                     }, overwrite: false);
                 }
+                ImportedFiles[cacheKey] = stamp;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             { failures++; AppLog.Write("导入千问历史用量失败", ex); }

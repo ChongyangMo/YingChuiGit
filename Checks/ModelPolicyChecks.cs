@@ -59,6 +59,8 @@ internal static partial class Program
         settings.Value.Qwen.Enabled = true;
         var policy = new RepositoryModelPolicy(Git, settings);
         var routing = new RepositorySummaryRouting(Git, settings);
+        Check(await policy.ExternalModelBlockReasonAsync(root, default) is not null, "未配置远程地址的纯本地仓库默认不调用公网模型");
+        Check((await routing.ResolveAsync([root], default)).Target == SummaryModelTarget.LocalRules, "纯本地仓库走本地规则");
         await Runner.RunAsync(root, ["remote", "add", "origin", "https://sdserver.luxvisions-inno.com/git/team/project.git"]);
         Check(await policy.ExternalModelBlockReasonAsync(root, default) is not null, "服务云作为 origin 时不调用公网模型");
         Check((await routing.ResolveAsync([root], default)).Target == SummaryModelTarget.LocalRules, "服务云仓库走本地规则");
@@ -87,6 +89,9 @@ internal static partial class Program
         settings.Value.ServiceCloud.BaseUrl = "https://github.com";
         Check(await policy.ExternalModelBlockReasonAsync(root, default) is not null, "自定义服务云域名优先于公网域名判断");
         settings.Value.ServiceCloud.BaseUrl = "https://sdserver.luxvisions-inno.com";
+        settings.Value.ServiceCloud.GitBaseUrl = "https://github.com";
+        Check(await policy.ExternalModelBlockReasonAsync(root, default) is not null, "服务云 GitBaseUrl 同样优先于公网域名判断");
+        settings.Value.ServiceCloud.GitBaseUrl = "https://sdservergit.luxvisions-inno.com";
         await Runner.RunAsync(root, ["remote", "set-url", "origin", "https://sdserver.luxvisions-inno.com/git/team/project.git"]);
         await File.WriteAllTextAsync(Path.Combine(root, "实际修改.txt"), "服务云仓库的实际未跟踪内容\n");
         var files = await Git.ReadChangesAsync(root);

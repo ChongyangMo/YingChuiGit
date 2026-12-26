@@ -46,41 +46,42 @@ public sealed partial class MainViewModel
         bookmark.RefreshPath();
         CacheCurrentWorkspace();
         _backgroundFetchCancellation?.Cancel();
-        _workspaceGeneration++;
+        Interlocked.Increment(ref _workspaceGeneration);
         var timer = System.Diagnostics.Stopwatch.StartNew();
-        IsBusy = true;
-        try
+        using (SuppressSelection())
         {
-            Repository = bookmark;
-            if (_workspaceCache.TryGetValue(bookmark.Path, out var cached))
+            try
             {
-                // 切换仓库时智能落脚：有未提交改动进改动页，否则看本地历史。
-                int smartTab = cached.Content.Snapshot.Changes.Count > 0 ? ChangesTab : HistoryTab;
-                ApplyWorkspace(cached, smartTab);
-                SetWorkspaceLoadError("");
+                Repository = bookmark;
+                if (_workspaceCache.TryGetValue(bookmark.Path, out var cached))
+                {
+                    // 切换仓库时智能落脚：有未提交改动进改动页，否则看本地历史。
+                    int smartTab = cached.Content.Snapshot.Changes.Count > 0 ? ChangesTab : HistoryTab;
+                    ApplyWorkspace(cached, smartTab);
+                    SetWorkspaceLoadError("");
+                    SetWorkspaceLoading(false);
+                }
+                else
+                {
+                    ClearWorkspace();
+                    SetWorkspaceLoadError("");
+                    SetWorkspaceLoading(true);
+                }
+                IsShowingReadme = true;
+                Settings.Value.LastRepository = bookmark.Path;
+                SaveBookmarks();
+                Status = _workspaceLoading ? "正在读取仓库" : "正在刷新本地状态";
+            }
+            catch (Exception ex)
+            {
+                string message = AppLog.Clean(ex.Message);
                 SetWorkspaceLoading(false);
+                SetWorkspaceLoadError(message);
+                Status = message;
+                AppLog.Write("切换仓库失败", ex);
+                return Task.CompletedTask;
             }
-            else
-            {
-                ClearWorkspace();
-                SetWorkspaceLoadError("");
-                SetWorkspaceLoading(true);
-            }
-            IsShowingReadme = true;
-            Settings.Value.LastRepository = bookmark.Path;
-            SaveBookmarks();
-            Status = _workspaceLoading ? "正在读取仓库" : "正在刷新本地状态";
         }
-        catch (Exception ex)
-        {
-            string message = AppLog.Clean(ex.Message);
-            SetWorkspaceLoading(false);
-            SetWorkspaceLoadError(message);
-            Status = message;
-            AppLog.Write("切换仓库失败", ex);
-            return Task.CompletedTask;
-        }
-        finally { IsBusy = false; }
         StartWorkspaceRefresh(fetchAfter: true);
         AppLog.Write($"仓库页面已切换：{bookmark.Name}，耗时 {timer.ElapsedMilliseconds} 毫秒");
         return Task.CompletedTask;
@@ -138,7 +139,7 @@ public sealed partial class MainViewModel
     private void StartWorkspaceRefresh(bool fetchAfter)
     {
         if (_disposed || !HasRepository) return;
-        long generation = ++_workspaceGeneration;
+        long generation = Interlocked.Increment(ref _workspaceGeneration);
         string root = Root;
         bool hasLoadedSnapshot = string.Equals(_snapshotRoot, root, StringComparison.OrdinalIgnoreCase);
         if (!hasLoadedSnapshot)
@@ -171,8 +172,7 @@ public sealed partial class MainViewModel
             var content = await read.Content;
             if (!IsCurrentWorkspaceRead(root, generation)) return;
             var selectedContent = KeepWorkspacePreviewSelection(content);
-            IsBusy = true;
-            try
+            using (SuppressSelection())
             {
                 ApplyWorkspace(new(selectedContent, CommitMessage, UncheckedChangePaths()));
                 SetWorkspaceLoadError("");
@@ -180,13 +180,12 @@ public sealed partial class MainViewModel
                 CacheCurrentWorkspace();
                 Status = "就绪";
             }
-            finally { IsBusy = false; }
             if (!IsShowingReadme && (selectedContent != content || ActiveTab != content.Selection.Tab)) _ = ShowActiveTabAsync();
             if (fetchAfter) StartBackgroundFetch();
         }
         catch (Exception ex)
         {
-            if (_disposed || generation != _workspaceGeneration || Repository?.Path != root) return;
+            if (_disposed || generation != Volatile.Read(ref _workspaceGeneration) || Repository?.Path != root) return;
             string message = AppLog.Clean(ex.Message);
             // 已有画面时保留已显示的页面，错误通过状态栏呈现；首次加载失败则退出加载遮罩并明确展示失败原因。
             Status = message;
@@ -199,7 +198,7 @@ public sealed partial class MainViewModel
         }
         finally
         {
-            if (generation == _workspaceGeneration)
+            if (generation == Volatile.Read(ref _workspaceGeneration))
             {
                 _workspaceRefreshing = false;
                 _workspaceRefreshTask = null;
@@ -208,15 +207,19 @@ public sealed partial class MainViewModel
     }
 
     private bool IsCurrentWorkspaceRead(string root, long generation)
-        => !_disposed && generation == _workspaceGeneration && Repository?.Path == root && !IsBusy;
+        => !_disposed && generation == Volatile.Read(ref _workspaceGeneration) && Repository?.Path == root && !IsBusy;
 
     private async Task PauseWorkspaceRefreshAsync()
     {
-        if (!_workspaceRefreshing) return;
-        _refreshAfterOperation = true;
-        _workspaceGeneration++;
+        if (!_workspaceRefreshing && _workspaceRefreshTask is not { IsCompleted: false }) return;
+        if (_workspaceRefreshing) _refreshAfterOperation = true;
+        Interlocked.Increment(ref _workspaceGeneration);
         _workspaceRefreshing = false;
-        if (_workspaceRefreshTask is { } task) await task;
+        if (_workspaceRefreshTask is { } task)
+        {
+            try { await task; }
+            catch (Exception ex) { AppLog.Write("等待后台刷新结束时忽略异常", ex); }
+        }
         _workspaceRefreshTask = null;
     }
 

@@ -27,12 +27,14 @@ public partial class App : Application
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             string? repository = e.Args.Length == 2 && e.Args[0] == "--repository" ? e.Args[1] : null;
             window.Loaded += InitializeWindow;
+            async void OnWindowActivated(object? sender, EventArgs args) => await viewModel.DiscoverOnActivationAsync();
             async void InitializeWindow(object sender, RoutedEventArgs args)
             {
                 window.Loaded -= InitializeWindow;
                 await viewModel.InitializeAsync(repository);
-                window.Activated += async (_, _) => await viewModel.DiscoverOnActivationAsync();
+                window.Activated += OnWindowActivated;
             }
+            window.Closed += (_, _) => window.Activated -= OnWindowActivated;
             _tray = new TrayService(window);
             window.Show();
             AppLog.Write("Git 管理器已启动");

@@ -7,16 +7,20 @@ namespace GitManager.Services.CommitMessages;
 
 public sealed class CommitSummaryCache(string directory)
 {
-    public static string Key(string root, QwenOptions options, CommitContent content) => Convert.ToHexString(SHA256.HashData(
-        Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { Root = Repositories.RepositoryDiscovery.Normalize(root), Endpoint = options.Endpoint().AbsoluteUri,
-            options.Model, options.MaxOutputTokens, Prompt = QwenPrompt.Version, QwenPrompt.System, content.Fingerprint, content.Text }))));
-    public static string AntigravityKey(string root, AntigravityOptions options, CommitContent content) => Convert.ToHexString(SHA256.HashData(
-        Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { Root = Repositories.RepositoryDiscovery.Normalize(root), Provider = "antigravity",
-            options.Model, Prompt = QwenPrompt.Version, QwenPrompt.System, content.Fingerprint, content.Text }))));
+    public static string ContentHash(CommitContent content)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content.Fingerprint + "\0" + content.Text)));
 
-    public static string CodexKey(string root, CodexOptions options, CommitContent content) => Convert.ToHexString(SHA256.HashData(
+    public static string Key(string root, QwenOptions options, CommitContent content, string? contentHash = null) => Convert.ToHexString(SHA256.HashData(
+        Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { Root = Repositories.RepositoryDiscovery.Normalize(root), Endpoint = options.Endpoint().AbsoluteUri,
+            options.Model, options.MaxOutputTokens, Prompt = QwenPrompt.Version, QwenPrompt.System, Hash = contentHash ?? ContentHash(content) }))));
+
+    public static string AntigravityKey(string root, AntigravityOptions options, CommitContent content, string? contentHash = null) => Convert.ToHexString(SHA256.HashData(
+        Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { Root = Repositories.RepositoryDiscovery.Normalize(root), Provider = "antigravity",
+            options.Model, Prompt = QwenPrompt.Version, QwenPrompt.System, Hash = contentHash ?? ContentHash(content) }))));
+
+    public static string CodexKey(string root, CodexOptions options, CommitContent content, string? contentHash = null) => Convert.ToHexString(SHA256.HashData(
         Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { Root = Repositories.RepositoryDiscovery.Normalize(root), Provider = "codex",
-            options.Model, options.ReasoningEffort, Prompt = QwenPrompt.Version, QwenPrompt.System, content.Fingerprint, content.Text }))));
+            options.Model, options.ReasoningEffort, Prompt = QwenPrompt.Version, QwenPrompt.System, Hash = contentHash ?? ContentHash(content) }))));
 
     public string? Read(string key)
     {

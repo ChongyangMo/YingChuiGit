@@ -1,0 +1,96 @@
+<UserControl x:Class="GitManager.Views.Settings.Sections.GeneralSettingsSection"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="../SettingsStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <StackPanel>
+        <TextBlock Text="通用与外观" Style="{StaticResource SectionHeading}" />
+        <TextBlock Text="配置主题、开机自启动、差异默认显示方式、Git 执行环境与提交身份。" Style="{StaticResource SectionLead}" />
+
+        <Border Style="{StaticResource SettingsCard}">
+            <StackPanel>
+                <TextBlock Text="外观与系统" Style="{StaticResource GroupHeader}" />
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                    <TextBlock Text="主题模式" Style="{StaticResource RowLabel}" Width="96" />
+                    <RadioButton Content="跟随系统" GroupName="ThemeMode" IsChecked="{Binding IsThemeSystem}" Margin="0,0,16,0" />
+                    <RadioButton Content="白天模式" GroupName="ThemeMode" IsChecked="{Binding IsThemeLight}" Margin="0,0,16,0" />
+                    <RadioButton Content="黑夜模式" GroupName="ThemeMode" IsChecked="{Binding IsThemeDark}" />
+                </StackPanel>
+                <CheckBox Content="开机自动启动 GitManager（最小化到托盘后持续运行自动同步）" IsChecked="{Binding StartupEnabled}" IsEnabled="{Binding StartupAvailable}" Margin="0,0,0,10" />
+                <StackPanel Orientation="Horizontal">
+                    <CheckBox Content="差异默认使用统一视图" IsChecked="{Binding DiffUnifiedMode}" Margin="0,0,20,0" />
+                    <CheckBox Content="默认仅显示改动行" IsChecked="{Binding DiffChangesOnly}" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource SettingsCard}">
+            <StackPanel>
+                <TextBlock Text="Git 执行环境" Style="{StaticResource GroupHeader}" />
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="106" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="git.exe 路径" Style="{StaticResource RowLabel}" />
+                    <TextBox Grid.Column="1" Text="{Binding GitExecutablePath, UpdateSourceTrigger=PropertyChanged}" />
+                    <Button Grid.Column="2" Content="浏览…" Style="{StaticResource CompactButton}" Margin="8,0,0,0" Click="BrowseGitClicked" />
+                </Grid>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="106" />
+                        <ColumnDefinition Width="110" />
+                        <ColumnDefinition Width="24" />
+                        <ColumnDefinition Width="126" />
+                        <ColumnDefinition Width="110" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="读操作超时(秒)" Style="{StaticResource RowLabel}" />
+                    <TextBox Grid.Column="1" Text="{Binding GitReadTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" />
+                    <TextBlock Grid.Column="3" Text="写/LFS 超时(秒)" Style="{StaticResource RowLabel}" />
+                    <TextBox Grid.Column="4" Text="{Binding GitWriteTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" />
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource SettingsCard}">
+            <StackPanel>
+                <TextBlock Text="提交身份" Style="{StaticResource GroupHeader}" />
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="126" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="GitHub 默认邮箱" Style="{StaticResource RowLabel}" />
+                    <TextBox Grid.Column="1" Text="{Binding GitHubCommitEmail, UpdateSourceTrigger=PropertyChanged}" Tag="留空时自动读取 GitHub 账号邮箱" />
+                </Grid>
+                <StackPanel Visibility="{Binding HasCurrentRepository, Converter={StaticResource BoolVisibility}}">
+                    <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Margin="0,4,0,10" />
+                    <TextBlock Text="{Binding CurrentRepositoryIdentityTitle}" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,8" />
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="126" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="本仓库提交姓名" Style="{StaticResource RowLabel}" />
+                        <TextBox Grid.Column="1" Text="{Binding RepoUserName, UpdateSourceTrigger=PropertyChanged}" />
+                    </Grid>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="126" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="本仓库提交邮箱" Style="{StaticResource RowLabel}" />
+                        <TextBox Grid.Column="1" Text="{Binding RepoUserEmail, UpdateSourceTrigger=PropertyChanged}" Tag="留空时使用默认提交邮箱" />
+                    </Grid>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

@@ -51,6 +51,7 @@ public sealed class SettingsStore
     }
     public string FilePath { get; }
     public AppSettings Value { get; }
+    private readonly object _saveGate = new();
 
     public SettingsStore(string? filePath = null)
     {
@@ -138,13 +139,20 @@ public sealed class SettingsStore
 
     public void Save()
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-        string temporary = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
+        lock (_saveGate)
         {
-            File.WriteAllText(temporary, JsonSerializer.Serialize(Value, new JsonSerializerOptions { WriteIndented = true }));
-            File.Move(temporary, FilePath, overwrite: true);
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+            string temporary = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temporary, JsonSerializer.Serialize(Value, new JsonSerializerOptions { WriteIndented = true }));
+                File.Move(temporary, FilePath, overwrite: true);
+            }
+            finally
+            {
+                try { if (File.Exists(temporary)) File.Delete(temporary); }
+                catch (IOException) { }
+            }
         }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 }

@@ -3,58 +3,84 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using GitManager.Services.Http;
 
 namespace GitManager.Services.GitHub;
 
 public sealed partial class GitHubRepositoryClient : IDisposable
 {
+    private static readonly Uri ApiBaseUri = new("https://api.github.com/");
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
     private readonly HttpClient _http;
+    private readonly string _token;
     private readonly bool _usesClassicScopes;
 
     public GitHubRepositoryClient(string token, string proxyUrl)
     {
+        _token = token;
         _usesClassicScopes = token.StartsWith("ghp_", StringComparison.Ordinal) || token.StartsWith("gho_", StringComparison.Ordinal);
         var proxy = ServiceCloud.ServiceCloudClient.ParseProxy(proxyUrl);
-        _http = new(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = proxy is not null,
-            Proxy = proxy is null ? null : new WebProxy(proxy) })
-        { BaseAddress = new Uri("https://api.github.com/"), Timeout = TimeSpan.FromSeconds(30) };
-        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("GitManager/1.0");
-        _http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
-        _http.DefaultRequestHeaders.Add("X-GitHub-Api-Version", "2022-11-28");
+        _http = SharedHttpClientFactory.GetClient(proxy);
+    }
+
+    private HttpRequestMessage CreateRequest(HttpMethod method, string relativePath, HttpContent? content = null)
+    {
+        var request = new HttpRequestMessage(method, new Uri(ApiBaseUri, relativePath)) { Content = content };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
+        request.Headers.UserAgent.ParseAdd("GitManager/1.0");
+        request.Headers.Accept.ParseAdd("application/vnd.github+json");
+        request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
+        return request;
+    }
+
+    private async Task<HttpResponseMessage> SendRequestAsync(HttpMethod method, string relativePath, CancellationToken token, HttpContent? content = null, string? timeoutMessage = null, string? networkMessage = null)
+    {
+        using var request = CreateRequest(method, relativePath, content);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(RequestTimeout);
+        try { return await _http.SendAsync(request, timeout.Token); }
+        catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
+        {
+            throw new TimeoutException(timeoutMessage ?? "GitHub 请求超时，请检查网络或代理设置。", ex);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new InvalidOperationException(networkMessage ?? "无法连接 GitHub，请检查网络或代理设置。", ex);
+        }
     }
 
     public async Task<bool> EnsureExistsAsync(GitHubRepositoryAddress address, bool isPrivate, CancellationToken token = default)
     {
-        using var current = await _http.GetAsync(address.ApiPath, token);
+        using var current = await SendRequestAsync(HttpMethod.Get, address.ApiPath, token);
         if (current.IsSuccessStatusCode) return false;
         if (current.StatusCode != HttpStatusCode.NotFound) throw Failure(current);
 
-        using var userResponse = await _http.GetAsync("user", token);
+        using var userResponse = await SendRequestAsync(HttpMethod.Get, "user", token);
         if (!userResponse.IsSuccessStatusCode) throw Failure(userResponse);
-        using var user = JsonDocument.Parse(await userResponse.Content.ReadAsStringAsync(token));
-        string login = user.RootElement.GetProperty("login").GetString()!;
+        using var user = await ParseJsonAsync(userResponse, token);
+        string login = RequireString(user.RootElement, "login", "GitHub 未返回当前登录账号。");
         string endpoint = "user/repos";
         if (!login.Equals(address.Owner, StringComparison.OrdinalIgnoreCase))
         {
-            using var ownerResponse = await _http.GetAsync("users/" + Uri.EscapeDataString(address.Owner), token);
+            using var ownerResponse = await SendRequestAsync(HttpMethod.Get, "users/" + Uri.EscapeDataString(address.Owner), token);
             if (!ownerResponse.IsSuccessStatusCode) throw Failure(ownerResponse);
-            using var owner = JsonDocument.Parse(await ownerResponse.Content.ReadAsStringAsync(token));
-            if (owner.RootElement.GetProperty("type").GetString() != "Organization")
+            using var owner = await ParseJsonAsync(ownerResponse, token);
+            if (RequireString(owner.RootElement, "type", "GitHub 未返回账号类型。") != "Organization")
                 throw new InvalidOperationException($"当前 GitHub 登录账号为 {login}，无法在 {address.Owner} 的个人账号下创建仓库，请切换 Git 登录账号。");
             endpoint = "orgs/" + Uri.EscapeDataString(address.Owner) + "/repos";
         }
 
-        using var created = await _http.PostAsJsonAsync(endpoint, new { name = address.Name, @private = isPrivate, auto_init = false }, token);
+        using var created = await SendRequestAsync(HttpMethod.Post, endpoint, token, JsonContent.Create(new { name = address.Name, @private = isPrivate, auto_init = false }));
         if (created.StatusCode == HttpStatusCode.UnprocessableEntity)
         {
             // 其他窗口可能刚刚建好同名仓库；重新确认后继续正常获取和推送。
-            using var concurrent = await _http.GetAsync(address.ApiPath, token);
+            using var concurrent = await SendRequestAsync(HttpMethod.Get, address.ApiPath, token);
             if (concurrent.IsSuccessStatusCode) return false;
         }
         if (created.StatusCode != HttpStatusCode.Created) throw Failure(created);
-        using var body = JsonDocument.Parse(await created.Content.ReadAsStringAsync(token));
-        if (!string.Equals(body.RootElement.GetProperty("full_name").GetString(), address.FullName, StringComparison.OrdinalIgnoreCase))
+        using var body = await ParseJsonAsync(created, token);
+        if (!body.RootElement.TryGetProperty("full_name", out var createdName)
+            || !string.Equals(createdName.GetString(), address.FullName, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("GitHub 返回的仓库地址与远程配置不一致，请检查后重试。");
         AppLog.Write($"已自动创建 GitHub {(isPrivate ? "私有" : "公开")}仓库：{address.FullName}");
         return true;
@@ -63,17 +89,18 @@ public sealed partial class GitHubRepositoryClient : IDisposable
     // GitHub 为每个账号提供与账号关联的 noreply 邮箱，不需要额外的邮箱读取授权。
     public async Task<string> GetAccountEmailAsync(CancellationToken token = default)
     {
-        using var response = await _http.GetAsync("user", token);
+        using var response = await SendRequestAsync(HttpMethod.Get, "user", token);
         if (!response.IsSuccessStatusCode) throw Failure(response);
-        using var user = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
-        long id = user.RootElement.GetProperty("id").GetInt64();
-        string login = user.RootElement.GetProperty("login").GetString()!;
+        using var user = await ParseJsonAsync(response, token);
+        if (!user.RootElement.TryGetProperty("id", out var idProp) || !idProp.TryGetInt64(out long id))
+            throw new InvalidOperationException("GitHub 未返回账号编号。");
+        string login = RequireString(user.RootElement, "login", "GitHub 未返回登录账号。");
         return $"{id}+{login}@users.noreply.github.com";
     }
 
     public async Task<GitHubRepositoryVisibility> GetVisibilityAsync(GitHubRepositoryAddress address, CancellationToken token = default)
     {
-        using var response = await _http.GetAsync(address.ApiPath, token);
+        using var response = await SendRequestAsync(HttpMethod.Get, address.ApiPath, token);
         if (!response.IsSuccessStatusCode) throw Failure(response);
         return await ReadVisibilityAsync(response, address, token);
     }
@@ -83,7 +110,7 @@ public sealed partial class GitHubRepositoryClient : IDisposable
         reportProgress("正在检查 GitHub 删除权限");
         using var current = await SendDeletionRequestAsync(HttpMethod.Get, address, token);
         if (!current.IsSuccessStatusCode) throw Failure(current);
-        using var body = JsonDocument.Parse(await current.Content.ReadAsStringAsync(token));
+        using var body = await ParseJsonAsync(current, token);
         var repo = body.RootElement;
         CheckRepositoryAddress(repo, address);
         if (!HasAdminPermission(repo))
@@ -98,26 +125,17 @@ public sealed partial class GitHubRepositoryClient : IDisposable
         if (removed.StatusCode != HttpStatusCode.NoContent) throw Failure(removed);
     }
 
-    private async Task<HttpResponseMessage> SendDeletionRequestAsync(HttpMethod method, GitHubRepositoryAddress address, CancellationToken token)
-    {
-        using var request = new HttpRequestMessage(method, address.ApiPath);
-        try { return await _http.SendAsync(request, token); }
-        catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
-        {
-            throw new TimeoutException(method == HttpMethod.Delete ? "GitHub 删除请求超时。请确认远程仓库状态后再试。"
-                : "读取 GitHub 删除权限超时，请检查网络或代理。", ex);
-        }
-        catch (HttpRequestException ex)
-        {
-            throw new InvalidOperationException(method == HttpMethod.Delete ? "GitHub 删除请求连接中断。请确认远程仓库状态后再试。"
-                : "无法连接 GitHub 检查删除权限，请检查网络或代理。", ex);
-        }
-    }
+    private Task<HttpResponseMessage> SendDeletionRequestAsync(HttpMethod method, GitHubRepositoryAddress address, CancellationToken token)
+        => SendRequestAsync(
+            method,
+            address.ApiPath,
+            token,
+            timeoutMessage: method == HttpMethod.Delete ? "GitHub 删除请求超时。请确认远程仓库状态后再试。" : "读取 GitHub 删除权限超时，请检查网络或代理。",
+            networkMessage: method == HttpMethod.Delete ? "GitHub 删除请求连接中断。请确认远程仓库状态后再试。" : "无法连接 GitHub 检查删除权限，请检查网络或代理。");
 
     public async Task<GitHubRepositoryVisibility> SetVisibilityAsync(GitHubRepositoryAddress address, bool isPrivate, CancellationToken token = default)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Patch, address.ApiPath) { Content = JsonContent.Create(new { visibility = isPrivate ? "private" : "public" }) };
-        using var response = await _http.SendAsync(request, token);
+        using var response = await SendRequestAsync(HttpMethod.Patch, address.ApiPath, token, JsonContent.Create(new { visibility = isPrivate ? "private" : "public" }));
         if (response.StatusCode == HttpStatusCode.UnprocessableEntity)
             throw new InvalidOperationException("GitHub 拒绝修改可见性，分叉仓库或组织策略可能不允许此操作。");
         if (!response.IsSuccessStatusCode) throw Failure(response);
@@ -129,12 +147,27 @@ public sealed partial class GitHubRepositoryClient : IDisposable
 
     private static async Task<GitHubRepositoryVisibility> ReadVisibilityAsync(HttpResponseMessage response, GitHubRepositoryAddress address, CancellationToken token)
     {
-        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
+        using var body = await ParseJsonAsync(response, token);
         var root = body.RootElement;
         CheckRepositoryAddress(root, address);
-        string visibility = root.TryGetProperty("visibility", out var value) ? value.GetString() ?? "" : root.GetProperty("private").GetBoolean() ? "private" : "public";
-        bool fork = root.TryGetProperty("fork", out var forked) && forked.GetBoolean();
+        string visibility = root.TryGetProperty("visibility", out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() ?? ""
+            : root.TryGetProperty("private", out var isPriv) && isPriv.ValueKind == JsonValueKind.True ? "private" : "public";
+        bool fork = root.TryGetProperty("fork", out var forked) && forked.ValueKind == JsonValueKind.True;
         return new(visibility, HasAdminPermission(root) && !fork);
+    }
+
+    private static async Task<JsonDocument> ParseJsonAsync(HttpResponseMessage response, CancellationToken token)
+    {
+        try { return JsonDocument.Parse(await response.Content.ReadAsStringAsync(token)); }
+        catch (JsonException) { throw new InvalidOperationException("GitHub 返回了无法识别的响应内容。"); }
+    }
+
+    private static string RequireString(JsonElement element, string property, string errorMessage)
+    {
+        if (!element.TryGetProperty(property, out var prop) || prop.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(prop.GetString()))
+            throw new InvalidOperationException(errorMessage);
+        return prop.GetString()!;
     }
 
     private static void CheckRepositoryAddress(JsonElement repo, GitHubRepositoryAddress address)
@@ -155,7 +188,8 @@ public sealed partial class GitHubRepositoryClient : IDisposable
         _ => $"GitHub 仓库操作失败（{(int)response.StatusCode}），请检查网络和账号授权。"
     });
 
-    public void Dispose() => _http.Dispose();
+    // HttpClient 由 SharedHttpClientFactory 托管复用，此处无需释放底层连接池。
+    public void Dispose() { }
 }
 
 public sealed record GitHubRepositoryVisibility(string Visibility, bool CanChange)

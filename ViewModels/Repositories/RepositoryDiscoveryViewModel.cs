@@ -26,8 +26,8 @@ public sealed partial class MainViewModel
         await Task.WhenAll(localTask, remoteTask);
         var result = await localTask;
         var remoteResult = await remoteTask;
-        // 扫描不占用前台操作锁；仅在提交列表变更时避开正在进行的写操作。
-        while (IsBusy && !_disposed) await Task.Delay(50, _lifetimeCancellation.Token);
+        // 扫描不占用前台操作锁；仅在提交列表变更时等待当前写操作结束。
+        while (IsBusy && !_disposed) await WaitUntilIdleAsync(_lifetimeCancellation.Token);
         if (_disposed) return;
 
         bool prunedCurrent = PruneMissingLocalRepositories();
@@ -109,14 +109,13 @@ public sealed partial class MainViewModel
 
         foreach (var bookmark in missing)
         {
-            _workspaceCache.Remove(bookmark.Path);
-            _workspaceReads.Remove(bookmark.Path);
+            CleanupRemovedRepositoryState(bookmark.Path);
             if (Repository == bookmark)
             {
                 prunedCurrent = true;
                 CancelCommitSummary();
                 _backgroundFetchCancellation?.Cancel();
-                _workspaceGeneration++;
+                Interlocked.Increment(ref _workspaceGeneration);
                 Repository = null;
                 ClearWorkspace();
                 SetWorkspaceLoading(false);

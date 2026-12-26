@@ -20,7 +20,9 @@ internal static class WindowsCredentialStore
         {
             var credential = Marshal.PtrToStructure<Credential>(pointer);
             if (credential.Blob == IntPtr.Zero || credential.BlobSize == 0) return null;
-            return Marshal.PtrToStringUni(credential.Blob, (int)credential.BlobSize / 2);
+            byte[] bytes = new byte[credential.BlobSize];
+            Marshal.Copy(credential.Blob, bytes, 0, bytes.Length);
+            return System.Text.Encoding.Unicode.GetString(bytes, 0, bytes.Length - (bytes.Length % 2));
         }
         finally { CredFree(pointer); }
     }

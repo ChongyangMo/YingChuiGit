@@ -15,8 +15,15 @@ public sealed class ServiceCloudClient : IDisposable
     {
         BaseUri = NormalizeBaseUrl(baseUrl);
         var proxy = ParseProxy(proxyUrl);
-        _http = new(new HttpClientHandler { CookieContainer = new CookieContainer(), AllowAutoRedirect = false,
-            UseProxy = proxy is not null, Proxy = proxy is null ? null : new WebProxy(proxy) })
+        _http = new(new SocketsHttpHandler
+        {
+            CookieContainer = new CookieContainer(),
+            AllowAutoRedirect = false,
+            UseProxy = proxy is not null,
+            Proxy = proxy is null ? null : new WebProxy(proxy),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            ConnectTimeout = TimeSpan.FromSeconds(15)
+        })
         { BaseAddress = BaseUri, Timeout = TimeSpan.FromSeconds(30) };
     }
 
@@ -55,9 +62,16 @@ public sealed class ServiceCloudClient : IDisposable
         using var body = await ReadResponseAsync(response, cancellationToken);
         if (!body.RootElement.TryGetProperty("repos", out var repos)) throw new InvalidOperationException("服务云没有返回仓库列表。");
         if (repos.ValueKind == JsonValueKind.Null) return [];
-        return repos.EnumerateArray().Select(repo => new CloudRepository(repo.GetProperty("name").GetString()!,
-            repo.TryGetProperty("is_private", out var isPrivate) && isPrivate.ValueKind == JsonValueKind.True))
-            .OrderBy(repo => repo.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        if (repos.ValueKind != JsonValueKind.Array) throw new InvalidOperationException("服务云返回的仓库列表格式无效。");
+        var list = new List<CloudRepository>();
+        foreach (var repo in repos.EnumerateArray())
+        {
+            if (repo.ValueKind != JsonValueKind.Object || !repo.TryGetProperty("name", out var nameProp) || nameProp.ValueKind != JsonValueKind.String) continue;
+            string? repoName = nameProp.GetString();
+            if (string.IsNullOrWhiteSpace(repoName)) continue;
+            list.Add(new CloudRepository(repoName, repo.TryGetProperty("is_private", out var isPrivate) && isPrivate.ValueKind == JsonValueKind.True));
+        }
+        return list.OrderBy(repo => repo.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     public async Task<RepositoryCommitIdentity> ReadCommitIdentityAsync(CancellationToken token = default)
@@ -79,7 +93,9 @@ public sealed class ServiceCloudClient : IDisposable
         using var body = await ReadResponseAsync(response, cancellationToken);
         if (!body.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True)
             throw new InvalidOperationException("服务云未确认仓库创建成功。");
-        return NormalizeRepositoryName(body.RootElement.GetProperty("name").GetString()!);
+        if (!body.RootElement.TryGetProperty("name", out var createdName) || createdName.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(createdName.GetString()))
+            throw new InvalidOperationException("服务云未返回新建仓库名称。");
+        return NormalizeRepositoryName(createdName.GetString()!);
     }
 
     public string RepositoryUrl(string name, string gitBaseUrl = "") => ServiceCloudGitAddress.RepositoryUrl(BaseUri, name, gitBaseUrl);

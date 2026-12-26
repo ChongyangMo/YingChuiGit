@@ -8,6 +8,7 @@ public sealed class RepositoryModelPolicy(GitRepositoryService git, SettingsStor
         {
             var remotes = (await git.Runner.RunAsync(root, ["remote"], cancellationToken: token)).Output
                 .Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            if (remotes.Length == 0) return "未配置远程地址（纯本地仓库）";
             foreach (string remote in remotes)
             {
                 if (remote.Equals("servicecloud", StringComparison.OrdinalIgnoreCase)) return "服务云远程";
@@ -20,7 +21,12 @@ public sealed class RepositoryModelPolicy(GitRepositoryService git, SettingsStor
                     if (urls.Length == 0) return "远程地址为空";
                     foreach (string url in urls)
                     {
-                        string? reason = await InternalGitAddress.ExternalModelBlockReasonAsync(url, settings.Value.ServiceCloud.BaseUrl, token, settings.Value.Qwen.PublicGitHosts);
+                        string? reason = await InternalGitAddress.ExternalModelBlockReasonAsync(
+                            url,
+                            settings.Value.ServiceCloud.BaseUrl,
+                            token,
+                            settings.Value.Qwen.PublicGitHosts,
+                            settings.Value.ServiceCloud.GitBaseUrl);
                         if (reason is not null) return reason;
                     }
                 }

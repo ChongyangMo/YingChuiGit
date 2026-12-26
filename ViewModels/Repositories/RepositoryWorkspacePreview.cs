@@ -10,8 +10,7 @@ public sealed partial class MainViewModel
 
     private void ApplyLocalWorkspacePreview(RepositorySnapshot snapshot)
     {
-        IsBusy = true;
-        try
+        using (SuppressSelection())
         {
             Branch = snapshot.Branch;
             Replace(Branches, snapshot.Branches);
@@ -26,7 +25,6 @@ public sealed partial class MainViewModel
             _hasLocalWorkspacePreview = true;
             Notify(nameof(IsWorkspaceOverlayVisible));
         }
-        finally { IsBusy = false; }
     }
 
     private WorkspaceContent KeepWorkspacePreviewSelection(WorkspaceContent content)
@@ -52,7 +50,7 @@ public sealed partial class MainViewModel
         try
         {
             var readme = await Task.Run(() => ReadmeReader.ReadAsync(root, _lifetimeCancellation.Token));
-            if (_disposed || generation != _workspaceGeneration || Repository?.Path != root || !_workspaceLoading) return;
+            if (_disposed || generation != Volatile.Read(ref _workspaceGeneration) || Repository?.Path != root || !_workspaceLoading) return;
             Readme = readme;
         }
         catch (OperationCanceledException) when (_disposed) { }

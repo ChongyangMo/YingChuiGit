@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using GitManager.Services.CommitMessages.Usage;
+using GitManager.Services.Http;
 
 namespace GitManager.Services.CommitMessages;
 
@@ -13,8 +14,7 @@ public static class QwenClient
 {
     public static async Task<QwenReply> GenerateAsync(QwenOptions options, string apiKey, string content, CancellationToken cancellationToken, string? systemPrompt = null)
     {
-        using var handler = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false };
-        using var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        var http = SharedHttpClientFactory.GetClient();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(options.TimeoutSeconds));
         using var request = new HttpRequestMessage(HttpMethod.Post, options.Endpoint());
@@ -48,7 +48,10 @@ public static class QwenClient
             var choice = choices[0];
             if (!choice.TryGetProperty("finish_reason", out var finish) || finish.GetString() != "stop")
                 throw new InvalidOperationException("千问回复未完整结束，请重试或调整输出长度。" + usage.Cost.Label);
-            string message = choice.GetProperty("message").GetProperty("content").GetString()?.Trim() ?? "";
+            string message = choice.TryGetProperty("message", out var msgObj) && msgObj.ValueKind == JsonValueKind.Object
+                && msgObj.TryGetProperty("content", out var contentProp) && contentProp.ValueKind == JsonValueKind.String
+                ? contentProp.GetString()?.Trim() ?? ""
+                : "";
             if (message.Length == 0 || message.Contains('\0')) throw new InvalidOperationException("千问返回的提交说明为空或无效。");
             result = "成功";
             return new(message, usage.InputTokens, usage.CachedTokens, usage.OutputTokens, timer.ElapsedMilliseconds, usage.Cost);

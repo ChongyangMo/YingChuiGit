@@ -7,7 +7,8 @@ namespace GitManager.Services;
 public sealed partial class GitRepositoryService(GitRunner runner, GitHub.GitHubOptions? gitHubOptions = null, Func<ServiceCloud.ServiceCloudOptions>? serviceCloudOptions = null)
 {
     public GitRunner Runner { get; } = runner;
-    internal RemoteFileSystem RemoteFiles => new(Runner.Remote ?? throw new InvalidOperationException("当前未配置远端 SSH 执行器。"));
+    private RemoteFileSystem? _remoteFiles;
+    internal RemoteFileSystem RemoteFiles => _remoteFiles ??= new(Runner.Remote ?? throw new InvalidOperationException("当前未配置远端 SSH 执行器。"));
     private GitHub.GitHubOptions GitHubOptions { get; } = gitHubOptions ?? new();
     private ServiceCloud.ServiceCloudOptions CloudOptions() => serviceCloudOptions?.Invoke() ?? new();
     private Task<GitResult> Run(string root, params string[] args) => Runner.RunAsync(root, args);
@@ -62,9 +63,9 @@ public sealed partial class GitRepositoryService(GitRunner runner, GitHub.GitHub
             ServiceCloud.ServiceCloudClient.ParseProxy(proxyUrl);
             arguments.AddRange(["-c", "remote.origin.proxy=" + proxyUrl.Trim(), "-c", "http.proxy=" + proxyUrl.Trim()]);
         }
-        if (credentialUsername is not null)
+        if (credentialUsername is not null && Uri.TryCreate(url, UriKind.Absolute, out var credentialUri) && credentialUri.Scheme is "http" or "https")
         {
-            string authority = new Uri(url).GetLeftPart(UriPartial.Authority);
+            string authority = credentialUri.GetLeftPart(UriPartial.Authority);
             arguments.AddRange(["-c", "credential." + authority + ".username=" + credentialUsername, "-c", "credential.credentialStore=wincredman", "-c", "credential.helper=manager"]);
         }
         arguments.AddRange(["clone", "--", url, destination]);

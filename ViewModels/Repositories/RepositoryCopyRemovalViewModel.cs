@@ -111,8 +111,7 @@ public sealed partial class MainViewModel
                 throw;
             }
             ReportProgress("正在更新仓库列表");
-            _workspaceCache.Remove(bookmark.Path);
-            _workspaceReads.Remove(bookmark.Path);
+            CleanupRemovedRepositoryState(bookmark.Path);
             if (Repository == bookmark)
             {
                 CancelCommitSummary();

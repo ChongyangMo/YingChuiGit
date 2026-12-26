@@ -15,10 +15,9 @@ public sealed partial class MainViewModel
         var selection = CaptureWorkspaceSelection();
         var change = SelectedChange;
         bool hasHead = _hasHead, resumeWorkspace = _workspaceRefreshing;
-        // 前台切换选择无需等待后台校验，旧结果由代次校验丢弃。
-        _workspaceGeneration++;
+        // 前台切换选择无需等待后台校验，旧结果由代次校验丢弃，但保留后台任务引用以便写操作前等待完成。
+        Interlocked.Increment(ref _workspaceGeneration);
         _workspaceRefreshing = false;
-        _workspaceRefreshTask = null;
         bool Current() => !_disposed && !IsBusy && generation == _historyNavigationGeneration
             && Repository?.Path == root && ActiveTab == selection.Tab;
         SetHistoryLoading(true);
@@ -48,9 +47,8 @@ public sealed partial class MainViewModel
             if (!Current()) return;
             var rows = comparison is null ? [] : await Task.Run(() => DiffBuilder.Build(comparison), _lifetimeCancellation.Token);
             if (!Current()) return;
-            // 仅同步更新绑定时抑制选择回调，不在任何异步读取期间持有全局锁。
-            IsBusy = true;
-            try
+            // 仅同步更新绑定时抑制选择回调，不在任何异步读取期间持有全局写锁。
+            using (SuppressSelection())
             {
                 if (selection.Tab == ReadmeTab) Readme = readme;
                 if (files is not null)
@@ -68,7 +66,6 @@ public sealed partial class MainViewModel
                 Status = "就绪";
                 CacheCurrentWorkspace();
             }
-            finally { IsBusy = false; }
         }
         catch (Exception ex)
         {

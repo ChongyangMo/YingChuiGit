@@ -90,7 +90,9 @@ public sealed class RepositoryLocalDeletion(GitRepositoryService git)
     {
         for (int attempt = 0; Directory.Exists(root); attempt++)
         {
-            string[] remaining = Directory.EnumerateFileSystemEntries(root, "*", System.IO.SearchOption.AllDirectories).Take(4).ToArray();
+            string[] remaining;
+            try { remaining = Directory.EnumerateFileSystemEntries(root, "*", System.IO.SearchOption.AllDirectories).Take(4).ToArray(); }
+            catch (DirectoryNotFoundException) { return null; }
             if (remaining.Length == 0)
             {
                 try { Directory.Delete(root); continue; }

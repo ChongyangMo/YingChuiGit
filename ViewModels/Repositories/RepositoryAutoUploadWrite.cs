@@ -22,7 +22,7 @@ public sealed partial class MainViewModel
         UpdateAutoPushCountdown();
     }
 
-    private async Task WriteAutoUploadAsync(string root, IReadOnlyList<ChangedFile> files, GeneratedCommitMessage? summary, bool hasRemote, CancellationToken token)
+    private async Task WriteAutoUploadAsync(string root, IReadOnlyList<ChangedFile> files, GeneratedCommitMessage? summary, bool hasRemote, string? expectedHead, CancellationToken token)
     {
         // 自动上传和合并共用写保护，不占用前台导航和其他仓库的操作。
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -43,6 +43,12 @@ public sealed partial class MainViewModel
             {
                 bool committed = await Task.Run(async () =>
                 {
+                    if (expectedHead is not null)
+                    {
+                        var headCheck = await Git.Runner.RunAsync(root, ["rev-parse", "--verify", "HEAD"], allowFailure: true, cancellationToken: token);
+                        string currentHead = headCheck.ExitCode == 0 ? headCheck.Output.Trim() : "";
+                        if (!string.Equals(currentHead, expectedHead, StringComparison.Ordinal)) return false;
+                    }
                     var latest = await Git.ReadChangesAsync(root, token);
                     if (!latest.Select(file => file.Path).ToHashSet(StringComparer.Ordinal).SetEquals(files.Select(file => file.Path))) return false;
                     await Git.CommitAsync(root, files, summary.Message);

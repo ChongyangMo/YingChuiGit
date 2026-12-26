@@ -52,22 +52,24 @@ public static class CodexClient
             var reply = await CodexProcess.RunAsync(executable, arguments, directory, content, options.TimeoutSeconds, token);
             string message = "";
             bool completed = false;
-            foreach (string line in reply.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            foreach (string rawLine in reply.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
-                using var document = JsonDocument.Parse(line);
+                if (!rawLine.StartsWith('{')) continue;
+                using var document = JsonDocument.Parse(rawLine);
                 var body = document.RootElement;
-                string? type = body.TryGetProperty("type", out var kind) ? kind.GetString() : null;
+                string? type = body.TryGetProperty("type", out var kind) && kind.ValueKind == JsonValueKind.String ? kind.GetString() : null;
                 if (type == "turn.completed")
                 {
                     completed = true;
-                    if (body.TryGetProperty("usage", out var usage))
+                    if (body.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
                     {
                         input = Count(usage, "input_tokens"); cached = Count(usage, "cached_input_tokens"); output = Count(usage, "output_tokens");
                     }
                 }
-                if (type == "item.completed" && body.TryGetProperty("item", out var item)
-                    && item.TryGetProperty("type", out var itemType) && itemType.GetString() == "agent_message")
-                    message = item.GetProperty("text").GetString()?.Trim() ?? "";
+                if (type == "item.completed" && body.TryGetProperty("item", out var item) && item.ValueKind == JsonValueKind.Object
+                    && item.TryGetProperty("type", out var itemType) && itemType.GetString() == "agent_message"
+                    && item.TryGetProperty("text", out var textProp) && textProp.ValueKind == JsonValueKind.String)
+                    message = textProp.GetString()?.Trim() ?? "";
             }
             if (reply.ExitCode != 0 || !completed)
             {

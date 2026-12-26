@@ -8,7 +8,7 @@ namespace GitManager.Services.Repositories.Copies;
 
 public enum LockRelease { Automatic, NeedsConfirmation, Impossible }
 
-public sealed record DirectoryLockHolder(int ProcessId, string Name, string Reason, LockRelease Release)
+public sealed record DirectoryLockHolder(int ProcessId, string Name, string Reason, LockRelease Release, DateTime? StartTimeUtc = null)
 {
     public override string ToString() => $"{Name}（PID {ProcessId}）：{Reason}";
 }
@@ -30,19 +30,22 @@ public static class DirectoryLocks
 
     public static DirectoryLockReport Inspect(string root)
     {
-        root = Path.GetFullPath(root).TrimEnd('\\');
+        root = NormalizeDirectory(root);
         var reasons = new Dictionary<int, List<string>>();
         var names = new Dictionary<int, string>();
+        var startTimes = new Dictionary<int, DateTime>();
         var services = new HashSet<int>();
-        void Add(int id, string name, string reason)
+        var explorerWindowPids = new HashSet<int>();
+        void Add(int id, string name, string reason, DateTime? startTimeUtc = null)
         {
             if (!reasons.TryGetValue(id, out var list)) reasons[id] = list = [];
             if (!list.Contains(reason)) list.Add(reason);
             names.TryAdd(id, name);
+            if (startTimeUtc.HasValue) startTimes.TryAdd(id, startTimeUtc.Value);
         }
         foreach (var (id, name, service) in FindFileUsers(root))
         {
-            Add(id, name, service.Length > 0 ? $"系统服务 {service} 打开了其中的文件" : "打开了其中的文件或程序库");
+            Add(id, name, service.Length > 0 ? $"系统服务 {service} 打开了其中的文件" : "打开了其中的文件或程序库", TryReadStartTimeUtc(id));
             if (service.Length > 0) services.Add(id);
         }
         int uninspectable = 0;
@@ -53,15 +56,34 @@ public static class DirectoryLocks
                 using var handle = OpenProcess(0x1000 | 0x0010, false, process.Id);
                 if (handle.IsInvalid) { uninspectable++; continue; }
                 string name;
-                try { name = process.ProcessName; } catch (InvalidOperationException) { continue; }
+                DateTime? startTimeUtc = null;
+                try
+                {
+                    name = process.ProcessName;
+                    startTimeUtc = process.StartTime.ToUniversalTime();
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { continue; }
                 string? image = ImagePath(handle);
-                if (image is not null && IsInside(root, image)) Add(process.Id, name, "程序文件位于此目录");
+                if (image is not null && IsInside(root, image)) Add(process.Id, name, "程序文件位于此目录", startTimeUtc);
                 var (directory, _) = ReadParameters(handle);
-                if (directory is not null && IsInside(root, directory.TrimEnd('\\'))) Add(process.Id, name, "当前工作目录位于此目录（例如终端或命令行）");
+                if (directory is not null && IsInside(root, NormalizeDirectory(directory))) Add(process.Id, name, "当前工作目录位于此目录（例如终端或命令行）", startTimeUtc);
             }
-        foreach (var (id, path) in ExplorerWindows(root)) Add(id, "explorer", "资源管理器窗口打开了 " + path);
-        var holders = reasons.Select(item => new DirectoryLockHolder(item.Key, names[item.Key], string.Join("；", item.Value), services.Contains(item.Key) ? LockRelease.Impossible : Classify(item.Key, names[item.Key])))
-            .OrderBy(holder => holder.Release).ThenBy(holder => holder.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        foreach (var (id, path) in ExplorerWindows(root))
+        {
+            explorerWindowPids.Add(id);
+            Add(id, "explorer", "资源管理器窗口打开了 " + path, TryReadStartTimeUtc(id));
+        }
+        var holders = reasons.Select(item =>
+        {
+            bool explorerWindowOnly = names[item.Key].Equals("explorer", StringComparison.OrdinalIgnoreCase)
+                && explorerWindowPids.Contains(item.Key)
+                && item.Value.All(r => r.StartsWith("资源管理器窗口打开了 ", StringComparison.Ordinal));
+            var release = services.Contains(item.Key)
+                ? LockRelease.Impossible
+                : Classify(item.Key, names[item.Key], explorerWindowOnly);
+            startTimes.TryGetValue(item.Key, out var start);
+            return new DirectoryLockHolder(item.Key, names[item.Key], string.Join("；", item.Value), release, start == default ? null : start);
+        }).OrderBy(holder => holder.Release).ThenBy(holder => holder.Name, StringComparer.OrdinalIgnoreCase).ToList();
         return new(holders, uninspectable);
     }
 
@@ -77,10 +99,14 @@ public static class DirectoryLocks
             {
                 if (holder.ProcessId == Environment.ProcessId)
                 {
-                    if (IsInside(Path.GetFullPath(root).TrimEnd('\\'), Environment.CurrentDirectory.TrimEnd('\\'))) Environment.CurrentDirectory = AppContext.BaseDirectory;
+                    if (IsInside(NormalizeDirectory(root), NormalizeDirectory(Environment.CurrentDirectory))) Environment.CurrentDirectory = AppContext.BaseDirectory;
                     continue;
                 }
-                if (holder.Name.Equals("explorer", StringComparison.OrdinalIgnoreCase)) { CloseExplorerWindows(root); continue; }
+                if (holder.Name.Equals("explorer", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (holder.Release == LockRelease.Automatic) CloseExplorerWindows(root);
+                    continue;
+                }
                 if (holder.Release == LockRelease.Automatic || holder.Release == LockRelease.NeedsConfirmation && approved) Stop(holder);
             }
         });
@@ -95,9 +121,10 @@ public static class DirectoryLocks
         }
     }
 
-    private static LockRelease Classify(int id, string name)
+    private static LockRelease Classify(int id, string name, bool explorerWindowOnly)
     {
-        if (id == Environment.ProcessId || name.Equals("explorer", StringComparison.OrdinalIgnoreCase)) return LockRelease.Automatic;
+        if (id == Environment.ProcessId) return LockRelease.Automatic;
+        if (name.Equals("explorer", StringComparison.OrdinalIgnoreCase)) return explorerWindowOnly ? LockRelease.Automatic : LockRelease.Impossible;
         if (Protected.Contains(name)) return LockRelease.Impossible;
         if (BuildServers.Contains(name)) return LockRelease.Automatic;
         if (name.Equals("dotnet", StringComparison.OrdinalIgnoreCase))
@@ -115,6 +142,20 @@ public static class DirectoryLocks
         try
         {
             using var process = Process.GetProcessById(holder.ProcessId);
+            if (!string.Equals(process.ProcessName, holder.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                AppLog.Write($"跳过结束进程：PID {holder.ProcessId} 进程名已变更为 {process.ProcessName}");
+                return;
+            }
+            if (holder.StartTimeUtc.HasValue)
+            {
+                DateTime currentStart = process.StartTime.ToUniversalTime();
+                if (Math.Abs((currentStart - holder.StartTimeUtc.Value).TotalSeconds) > 2)
+                {
+                    AppLog.Write($"跳过结束进程：PID {holder.ProcessId} 已被新进程复用");
+                    return;
+                }
+            }
             if (holder.Release == LockRelease.NeedsConfirmation && process.MainWindowHandle != IntPtr.Zero && process.CloseMainWindow() && process.WaitForExit(4000)) return;
             process.Kill();
             process.WaitForExit(5000);
@@ -126,10 +167,29 @@ public static class DirectoryLocks
         }
     }
 
+    private static DateTime? TryReadStartTimeUtc(int processId)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(processId);
+            return process.StartTime.ToUniversalTime();
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
+    }
+
+    private static string NormalizeDirectory(string path)
+    {
+        string full = Path.GetFullPath(path);
+        string? rootPath = Path.GetPathRoot(full);
+        if (!string.IsNullOrEmpty(rootPath) && full.Equals(rootPath, StringComparison.OrdinalIgnoreCase)) return full;
+        return full.TrimEnd('\\');
+    }
+
     private static bool IsInside(string root, string path)
     {
-        try { path = Path.GetFullPath(path); } catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
-        return path.Equals(root, StringComparison.OrdinalIgnoreCase) || path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase);
+        try { path = NormalizeDirectory(path); } catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
+        string prefix = root.EndsWith('\\') ? root : root + "\\";
+        return path.Equals(root, StringComparison.OrdinalIgnoreCase) || path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
     }
 
     private static IEnumerable<(int Id, string Name, string Service)> FindFileUsers(string root)
@@ -140,8 +200,11 @@ public static class DirectoryLocks
         if (files.Length == 0 || RmStartSession(out uint session, 0, new StringBuilder(64)) != 0) return [];
         try
         {
+            bool registeredAny = false;
             foreach (var chunk in files.Chunk(1000))
-                if (RmRegisterResources(session, (uint)chunk.Length, chunk, 0, IntPtr.Zero, 0, null) != 0) return [];
+                if (RmRegisterResources(session, (uint)chunk.Length, chunk, 0, IntPtr.Zero, 0, null) == 0)
+                    registeredAny = true;
+            if (!registeredAny) return [];
             uint count = 0, reasons = 0;
             int result = RmGetList(session, out uint needed, ref count, null, ref reasons);
             if (result != 234 || needed == 0) return [];
@@ -159,41 +222,85 @@ public static class DirectoryLocks
         catch (ArgumentException) { return null; }
     }
 
-    private static List<(int Id, string Path)> ExplorerWindows(string root)
-    {
-        var found = new List<(int, string)>();
-        foreach (var (window, path) in ShellWindows())
+    private static List<(int Id, string Path)> ExplorerWindows(string root) =>
+        RunOnSta(() =>
         {
-            if (!IsInside(root, path)) continue;
-            GetWindowThreadProcessId(new IntPtr((long)window.HWND), out int id);
-            found.Add((id, path));
-        }
-        return found;
-    }
+            var found = new List<(int, string)>();
+            VisitShellWindows((window, path) =>
+            {
+                if (!IsInside(root, path)) return;
+                GetWindowThreadProcessId(new IntPtr((long)window.HWND), out int id);
+                found.Add((id, path));
+            });
+            return found;
+        });
 
-    private static void CloseExplorerWindows(string root)
-    {
-        foreach (var (window, path) in ShellWindows())
-            if (IsInside(Path.GetFullPath(root).TrimEnd('\\'), path))
+    private static void CloseExplorerWindows(string root) =>
+        RunOnSta(() =>
+        {
+            string normalized = NormalizeDirectory(root);
+            VisitShellWindows((window, path) =>
+            {
+                if (!IsInside(normalized, path)) return;
                 try { window.Quit(); AppLog.Write("已关闭打开该目录的资源管理器窗口：" + path); } catch (COMException) { }
+            });
+            return 0;
+        });
+
+    private static T RunOnSta<T>(Func<T> action)
+    {
+        if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA) return action();
+        T result = default!;
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { result = action(); }
+            catch (Exception ex) { failure = ex; }
+        })
+        { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join(TimeSpan.FromSeconds(5));
+        if (failure is not null) throw failure;
+        return result;
     }
 
-    private static List<(dynamic Window, string Path)> ShellWindows()
+    private static void VisitShellWindows(Action<dynamic, string> visitor)
     {
-        var result = new List<(dynamic, string)>();
+        object? shellObj = null;
+        object? windowsObj = null;
         try
         {
-            if (Type.GetTypeFromProgID("Shell.Application") is not { } type) return result;
-            dynamic shell = Activator.CreateInstance(type)!;
-            foreach (dynamic window in shell.Windows())
+            if (Type.GetTypeFromProgID("Shell.Application") is not { } type) return;
+            shellObj = Activator.CreateInstance(type);
+            if (shellObj is null) return;
+            dynamic shell = shellObj;
+            windowsObj = shell.Windows();
+            if (windowsObj is not System.Collections.IEnumerable windows) return;
+            foreach (object? item in windows)
             {
-                string? path = null;
-                try { path = window.Document?.Folder?.Self?.Path as string; } catch (Exception ex) when (ex is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
-                if (!string.IsNullOrEmpty(path) && Path.IsPathFullyQualified(path)) result.Add((window, path));
+                if (item is null) continue;
+                try
+                {
+                    dynamic window = item;
+                    string? path = null;
+                    try { path = window.Document?.Folder?.Self?.Path as string; }
+                    catch (Exception ex) when (ex is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
+                    if (!string.IsNullOrEmpty(path) && Path.IsPathFullyQualified(path))
+                        visitor(window, path);
+                }
+                finally
+                {
+                    if (Marshal.IsComObject(item)) Marshal.FinalReleaseComObject(item);
+                }
             }
         }
         catch (Exception ex) when (ex is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException or InvalidCastException) { }
-        return result;
+        finally
+        {
+            if (windowsObj is not null && Marshal.IsComObject(windowsObj)) Marshal.FinalReleaseComObject(windowsObj);
+            if (shellObj is not null && Marshal.IsComObject(shellObj)) Marshal.FinalReleaseComObject(shellObj);
+        }
     }
 
     private static string? ImagePath(SafeProcessHandle handle)

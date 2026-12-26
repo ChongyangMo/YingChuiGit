@@ -8,6 +8,7 @@ namespace GitManager.Views.CommitMessages;
 public sealed class QwenSettingsWindow : FormWindow
 {
     private readonly QwenOptions _previous;
+    private readonly CancellationTokenSource _lifetime = new();
 
     public QwenSettingsWindow(QwenOptions options,
         CodexOptions? codex = null, AntigravityOptions? antigravity = null) : base("大模型总结",
@@ -20,8 +21,18 @@ public sealed class QwenSettingsWindow : FormWindow
         ShowNote("总结顺位", "正在检测本机登录…");
         Loaded += async (_, _) =>
         {
-            try { ShowNote("总结顺位", await SummaryProviderOrder.DescribeAsync(options, default, codex, antigravity)); }
-            catch (Exception ex) { ShowNote("总结顺位", "检测失败：" + AppLog.Clean(ex.Message)); }
+            try
+            {
+                string summary = await SummaryProviderOrder.DescribeAsync(options, _lifetime.Token, codex, antigravity);
+                if (!_lifetime.IsCancellationRequested) ShowNote("总结顺位", summary);
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+            catch (Exception ex) { if (!_lifetime.IsCancellationRequested) ShowNote("总结顺位", "检测失败：" + AppLog.Clean(ex.Message)); }
+        };
+        Closed += (_, _) =>
+        {
+            _lifetime.Cancel();
+            _lifetime.Dispose();
         };
         ShowOption("启用大模型总结", options.Enabled);
         ShowAction("用量统计", () => new QwenUsageWindow(options) { Owner = this }.ShowDialog());
@@ -54,7 +65,7 @@ public sealed class QwenSettingsWindow : FormWindow
         catch (InvalidOperationException) { return false; }
     }
 
-    public static async void Open(Window owner, MainViewModel viewModel)
+    public static async Task OpenAsync(Window owner, MainViewModel viewModel)
     {
         try
         {

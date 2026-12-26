@@ -1,0 +1,155 @@
+<UserControl x:Class="GitManager.Views.Settings.Sections.DiscoverySettingsSection"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="../SettingsStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <StackPanel>
+        <TextBlock Text="发现与远端主机" Style="{StaticResource SectionHeading}" />
+        <TextBlock Text="管理本地仓库自动扫描目录、已忽略列表，以及通过 SSH 连接的远端主机（如 Mac）。" Style="{StaticResource SectionLead}" />
+
+        <Border Style="{StaticResource SettingsCard}">
+            <StackPanel>
+                <CheckBox Content="启动及激活窗口时自动扫描发现本地 Git 仓库" FontWeight="SemiBold" IsChecked="{Binding DiscoveryEnabled}" Margin="0,0,0,10" />
+                <Grid Margin="0,0,0,12" IsEnabled="{Binding DiscoveryEnabled}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="106" />
+                        <ColumnDefinition Width="96" />
+                        <ColumnDefinition Width="20" />
+                        <ColumnDefinition Width="106" />
+                        <ColumnDefinition Width="110" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="最大扫描深度" Style="{StaticResource RowLabel}" />
+                    <TextBox Grid.Column="1" Text="{Binding DiscoveryMaxDepth, UpdateSourceTrigger=PropertyChanged}" />
+                    <TextBlock Grid.Column="3" Text="最大扫描目录数" Style="{StaticResource RowLabel}" />
+                    <TextBox Grid.Column="4" Text="{Binding DiscoveryMaxDirectories, UpdateSourceTrigger=PropertyChanged}" />
+                </Grid>
+                <DockPanel Margin="0,0,0,6">
+                    <Button DockPanel.Dock="Right" Content="添加目录…" Style="{StaticResource CompactButton}" Click="AddDiscoveryRootClicked" />
+                    <TextBlock Text="额外扫描根目录" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </DockPanel>
+                <ItemsControl ItemsSource="{Binding DiscoveryRoots}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="10,5" Margin="0,4,0,0">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="移除" Style="{StaticResource CompactQuietButton}" MinHeight="22" Padding="6,0" Tag="{Binding}" Click="RemoveDiscoveryRootClicked" />
+                                    <TextBlock Text="{Binding}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                </DockPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Text="未添加额外目录（默认扫描桌面、文档及已添加仓库的同级目录）" Margin="0,4,0,0">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource SubHint}">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasDiscoveryRoots}" Value="False">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource SettingsCard}">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,6">
+                    <Button DockPanel.Dock="Right" Content="全部恢复" Style="{StaticResource CompactButton}" Visibility="{Binding HasIgnoredRepositories, Converter={StaticResource BoolVisibility}}" Click="ClearIgnoredClicked" />
+                    <TextBlock Text="已忽略的仓库" Style="{StaticResource GroupHeader}" Margin="0" VerticalAlignment="Center" />
+                </DockPanel>
+                <ItemsControl ItemsSource="{Binding IgnoredRepositories}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="10,5" Margin="0,4,0,0">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="恢复扫描" Style="{StaticResource CompactQuietButton}" MinHeight="22" Padding="6,0" Tag="{Binding}" Click="RestoreIgnoredClicked" />
+                                    <TextBlock Text="{Binding}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                </DockPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Text="暂无被忽略的仓库" Margin="0,4,0,0">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource SubHint}">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasIgnoredRepositories}" Value="False">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource SettingsCard}">
+            <StackPanel>
+                <CheckBox Content="启用远端 SSH 主机发现与管理（如 Mac）" FontWeight="SemiBold" IsChecked="{Binding RemoteHostsEnabled}" Margin="0,0,0,10" />
+                <StackPanel IsEnabled="{Binding RemoteHostsEnabled}">
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="96" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="ssh.exe 路径" Style="{StaticResource RowLabel}" />
+                        <TextBox Grid.Column="1" Text="{Binding SshExecutablePath, UpdateSourceTrigger=PropertyChanged}" />
+                        <Button Grid.Column="2" Content="浏览…" Style="{StaticResource CompactButton}" Margin="8,0,0,0" Click="BrowseSshClicked" />
+                    </Grid>
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="96" />
+                            <ColumnDefinition Width="100" />
+                            <ColumnDefinition Width="20" />
+                            <ColumnDefinition Width="106" />
+                            <ColumnDefinition Width="100" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="发现端口" Style="{StaticResource RowLabel}" />
+                        <TextBox Grid.Column="1" Text="{Binding RemoteDiscoveryPort, UpdateSourceTrigger=PropertyChanged}" />
+                        <TextBlock Grid.Column="3" Text="连接超时（秒）" Style="{StaticResource RowLabel}" />
+                        <TextBox Grid.Column="4" Text="{Binding RemoteConnectTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" />
+                    </Grid>
+                    <ItemsControl ItemsSource="{Binding RemoteHosts}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,4,0,0">
+                                    <DockPanel>
+                                        <CheckBox DockPanel.Dock="Left" IsChecked="{Binding Enabled}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+                                            <TextBlock Text="{Binding Detail}" Style="{StaticResource SubHint}" Margin="0,2,0,0" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Text="未配置远端主机（可在 settings.json 的 RemoteHosts.Hosts 中添加）" Margin="0,4,0,0">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource SubHint}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasRemoteHosts}" Value="False">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

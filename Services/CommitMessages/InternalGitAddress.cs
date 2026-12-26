@@ -6,14 +6,11 @@ namespace GitManager.Services.CommitMessages;
 
 public static class InternalGitAddress
 {
-    public static async Task<string?> ExternalModelBlockReasonAsync(string address, string serviceCloudUrl, CancellationToken token, IReadOnlyCollection<string>? publicGitHosts = null)
+    public static async Task<string?> ExternalModelBlockReasonAsync(string address, string serviceCloudUrl, CancellationToken token, IReadOnlyCollection<string>? publicGitHosts = null, string? serviceCloudGitUrl = null)
     {
         string? host = Host(address);
         if (host is null) return "本地路径或无法识别的 Git 地址";
-        string? cloudHost = Host(serviceCloudUrl);
-        if (host.Equals("sdserver.luxvisions-inno.com", StringComparison.OrdinalIgnoreCase)
-            || cloudHost is not null && (host.Equals(cloudHost, StringComparison.OrdinalIgnoreCase)
-                || host.EndsWith("." + cloudHost, StringComparison.OrdinalIgnoreCase)))
+        if (IsServiceCloudHost(host, serviceCloudUrl) || IsServiceCloudHost(host, serviceCloudGitUrl))
             return "服务云仓库";
         if (IPAddress.TryParse(host, out var ip)) return IsPrivate(ip) ? "内网 Git 地址" : null;
         if (!host.Contains('.') || new[] { ".local", ".lan", ".internal", ".home", ".home.arpa", ".localhost", ".localdomain" }
@@ -30,6 +27,17 @@ public static class InternalGitAddress
         }
         catch (SocketException) { return "无法确认远程主机地址"; }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { return "远程主机解析超时"; }
+    }
+
+    private static bool IsServiceCloudHost(string host, string? configuredUrl)
+    {
+        if (host.Equals("sdserver.luxvisions-inno.com", StringComparison.OrdinalIgnoreCase)
+            || host.Equals("sdservergit.luxvisions-inno.com", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (string.IsNullOrWhiteSpace(configuredUrl)) return false;
+        string? cloudHost = Host(configuredUrl);
+        return cloudHost is not null && (host.Equals(cloudHost, StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith("." + cloudHost, StringComparison.OrdinalIgnoreCase));
     }
 
     private static string? Host(string address)

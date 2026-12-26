@@ -64,7 +64,12 @@ public static class RemoteEndpointDiscovery
         udp.EnableBroadcast = true;
         udp.Client.Bind(new IPEndPoint(IPAddress.Any, 0));
 
-        foreach (var target in BuildProbeTargets(options))
+        var configuredAliases = options.Hosts
+            .Where(item => item.Enabled && !string.IsNullOrWhiteSpace(item.Alias))
+            .Select(item => item.Alias.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var target in await BuildProbeTargetsAsync(options, cancellationToken).ConfigureAwait(false))
         {
             try { await udp.SendAsync(payload, target, cancellationToken).ConfigureAwait(false); }
             catch (Exception ex) when (ex is SocketException or ObjectDisposedException) { }
@@ -79,7 +84,8 @@ public static class RemoteEndpointDiscovery
             catch (OperationCanceledException) { break; }
             catch (SocketException) { break; }
 
-            var host = TryParseAnnouncement(packet.Buffer, packet.RemoteEndPoint.Address.ToString(), nonce);
+            if (!IsLanAddress(packet.RemoteEndPoint.Address)) continue;
+            var host = TryParseAnnouncement(packet.Buffer, packet.RemoteEndPoint.Address.ToString(), nonce, configuredAliases);
             if (host is null) continue;
             RememberEndpoint(host.Alias, host.EndpointAddress, host.SshPort);
             results[host.Alias] = host;
@@ -87,7 +93,7 @@ public static class RemoteEndpointDiscovery
         return results.Values.ToArray();
     }
 
-    private static IReadOnlyList<IPEndPoint> BuildProbeTargets(RemoteHostsOptions options)
+    private static async Task<IReadOnlyList<IPEndPoint>> BuildProbeTargetsAsync(RemoteHostsOptions options, CancellationToken cancellationToken)
     {
         var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var endpoints = new List<IPEndPoint>();
@@ -129,32 +135,50 @@ public static class RemoteEndpointDiscovery
                 {
                     try
                     {
-                        foreach (var resolved in Dns.GetHostAddresses(raw.Trim()).Where(addr => addr.AddressFamily == AddressFamily.InterNetwork))
+                        using var dnsTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                        dnsTimeout.CancelAfter(TimeSpan.FromSeconds(1));
+                        var resolvedList = await Dns.GetHostAddressesAsync(raw.Trim(), dnsTimeout.Token).ConfigureAwait(false);
+                        foreach (var resolved in resolvedList.Where(addr => addr.AddressFamily == AddressFamily.InterNetwork))
                             Add(resolved);
                     }
                     catch (SocketException) { }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
                 }
             }
         }
         return endpoints;
     }
 
-    private static DiscoveredRemoteHost? TryParseAnnouncement(byte[] buffer, string senderIp, string expectedNonce)
+    private static bool IsLanAddress(IPAddress address)
+    {
+        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+        if (IPAddress.IsLoopback(address)) return true;
+        if (address.AddressFamily != AddressFamily.InterNetwork) return false;
+        byte[] bytes = address.GetAddressBytes();
+        return bytes[0] == 10
+            || (bytes[0] == 172 && bytes[1] is >= 16 and <= 31)
+            || (bytes[0] == 192 && bytes[1] == 168)
+            || (bytes[0] == 169 && bytes[1] == 254);
+    }
+
+    private static DiscoveredRemoteHost? TryParseAnnouncement(byte[] buffer, string senderIp, string expectedNonce, HashSet<string> configuredAliases)
     {
         try
         {
             var dto = JsonSerializer.Deserialize<AnnouncementDto>(buffer);
             if (dto is null || !string.Equals(dto.Type, "gitmanager-announce", StringComparison.Ordinal)) return null;
-            if (!string.IsNullOrEmpty(dto.Nonce) && !string.Equals(dto.Nonce, expectedNonce, StringComparison.Ordinal)) return null;
+            if (string.IsNullOrEmpty(dto.Nonce) || !string.Equals(dto.Nonce, expectedNonce, StringComparison.Ordinal)) return null;
             if (string.IsNullOrWhiteSpace(dto.Alias)) return null;
+            string alias = dto.Alias.Trim();
+            if (configuredAliases.Count > 0 && !configuredAliases.Contains(alias)) return null;
             string[] repos = (dto.Repositories ?? [])
                 .Where(path => !string.IsNullOrWhiteSpace(path) && path.Trim().StartsWith('/'))
                 .Select(RemoteRepositoryPath.NormalizePosix)
                 .Distinct(StringComparer.Ordinal)
                 .ToArray();
             return new(
-                dto.Alias.Trim(),
-                string.IsNullOrWhiteSpace(dto.Label) ? dto.Alias.Trim() : dto.Label.Trim(),
+                alias,
+                string.IsNullOrWhiteSpace(dto.Label) ? alias : dto.Label.Trim(),
                 senderIp,
                 dto.Hostname?.Trim() ?? "",
                 dto.User?.Trim() ?? "",

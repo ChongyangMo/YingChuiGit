@@ -2,42 +2,56 @@ namespace GitManager.Services.CommitMessages;
 
 public sealed record PublicModelReply(string Message, string Source, QwenCostEstimate Cost);
 
-// 提交总结和仓库分析共用外网顺序，每次对外调用前重新检查所有仓库的路由。
-public sealed class PublicModelSummary(GitRepositoryService git, SettingsStore settings)
+// 提交总结和仓库分析共用外网顺序，支持会话级缓存已探活通道，避免分批总结时重复拉起外部 CLI 检查登录态。
+public sealed class PublicModelSummary(GitRepositoryService git, SettingsStore settings, IReadOnlyList<ISummaryProvider>? providers = null)
 {
+    private readonly IReadOnlyList<ISummaryProvider> _providers = providers ??
+    [
+        new AntigravitySummaryProvider(settings),
+        new CodexSummaryProvider(settings),
+        new QwenSummaryProvider(settings)
+    ];
+    private readonly Dictionary<string, (bool Checked, object? Context)> _prepared = new(StringComparer.Ordinal);
+    private bool _routingVerified;
+
     public async Task<PublicModelReply> GenerateAsync(string[] roots, string content, CancellationToken token, string? prompt = null)
     {
         var routing = new RepositorySummaryRouting(git, settings);
-        var antigravity = settings.Value.Antigravity;
-        if (antigravity.Enabled && AntigravityClient.FindExecutable(antigravity) is { } agyExecutable
-            && await AntigravityClient.IsLoggedInAsync(agyExecutable, token))
+        if (!_routingVerified)
         {
+            await routing.EnsureAsync(roots, SummaryModelTarget.PublicModels, token);
+            _routingVerified = true;
+        }
+
+        for (int i = 0; i < _providers.Count; i++)
+        {
+            var provider = _providers[i];
+            bool isLast = i == _providers.Count - 1;
+            if (!_prepared.TryGetValue(provider.Name, out var state))
+            {
+                object? context = await provider.TryPrepareAsync(token);
+                state = (true, context);
+                _prepared[provider.Name] = state;
+            }
+            if (state.Context is null)
+            {
+                if (isLast)
+                    throw new InvalidOperationException("外网没有可用的大模型，请登录 Antigravity、Codex，或在“设置 → AI 总结”中填写千问 API Key。");
+                continue;
+            }
+
             await routing.EnsureAsync(roots, SummaryModelTarget.PublicModels, token);
             try
             {
-                var reply = await AntigravityClient.GenerateAsync(antigravity, agyExecutable, content, token, systemPrompt: prompt);
-                return new(reply.Message, "Antigravity", reply.Cost);
+                return await provider.GenerateAsync(state.Context, content, prompt, token);
             }
-            catch (Exception ex) when (CanFallback(ex, token)) { AppLog.Write("Antigravity 总结失败，尝试 Codex：" + AppLog.Clean(ex.Message)); }
-        }
-        var codex = settings.Value.Codex;
-        if (codex.Enabled && CodexClient.FindExecutable(codex) is { } codexExecutable
-            && await CodexClient.IsLoggedInAsync(codexExecutable, token))
-        {
-            await routing.EnsureAsync(roots, SummaryModelTarget.PublicModels, token);
-            try
+            catch (Exception ex) when (!isLast && CanFallback(ex, token))
             {
-                var reply = await CodexClient.GenerateAsync(codex, codexExecutable, content, token, systemPrompt: prompt);
-                return new(reply.Message, "Codex", reply.Cost);
+                string nextName = _providers[i + 1].Name;
+                AppLog.Write($"{provider.Name} 总结失败，改用 {nextName}：" + AppLog.Clean(ex.Message));
             }
-            catch (Exception ex) when (CanFallback(ex, token)) { AppLog.Write("Codex 总结失败，改用千问：" + AppLog.Clean(ex.Message)); }
         }
-        await routing.EnsureAsync(roots, SummaryModelTarget.PublicModels, token);
-        token.ThrowIfCancellationRequested();
-        var options = settings.Value.Qwen;
-        string key = QwenCredentials.Read(options) ?? throw new InvalidOperationException("外网没有可用的大模型，请登录 Antigravity、Codex，或在“设置 → AI 总结”中填写千问 API Key。");
-        var qwen = await QwenClient.GenerateAsync(options, key, content, token, prompt);
-        return new(qwen.Message, "千问", qwen.Cost);
+        throw new InvalidOperationException("外网没有可用的大模型，请登录 Antigravity、Codex，或在“设置 → AI 总结”中填写千问 API Key。");
     }
 
     private static bool CanFallback(Exception ex, CancellationToken token) => !token.IsCancellationRequested

@@ -51,9 +51,11 @@ public sealed class RemoteHostRow : ObservableObject
     }
 }
 
-public sealed class SettingsViewModel : ObservableObject
+public sealed class SettingsViewModel : ObservableObject, IDisposable
 {
     private readonly MainViewModel _main;
+    private readonly CancellationTokenSource _lifetime = new();
+    private bool _disposed;
     private readonly bool _initialStartupEnabled;
     private readonly string? _identityRepositoryPath;
     private readonly string _initialGitHubCommitEmail;
@@ -63,6 +65,7 @@ public sealed class SettingsViewModel : ObservableObject
     private string _syncFilter = "";
     private string _validationError = "";
     private string _providerOrderSummary = "正在检测本机登录状态…";
+    public GitHubPermissionsViewModel GitHubPermissions { get; }
 
     // 通用与外观
     private string _theme;
@@ -125,7 +128,7 @@ public sealed class SettingsViewModel : ObservableObject
 
     public ObservableCollection<SettingsNavItem> NavItems { get; } = [];
     public ObservableCollection<RepositorySyncRow> RepositorySyncRows { get; } = [];
-    public ObservableCollection<RepositorySyncRow> FilteredRepositorySyncRows { get; } = [];
+    public BatchObservableCollection<RepositorySyncRow> FilteredRepositorySyncRows { get; } = new();
     public ObservableCollection<string> DiscoveryRoots { get; } = [];
     public ObservableCollection<string> IgnoredRepositories { get; } = [];
     public ObservableCollection<RemoteHostRow> RemoteHosts { get; } = [];
@@ -232,6 +235,7 @@ public sealed class SettingsViewModel : ObservableObject
     public SettingsViewModel(MainViewModel main, string initialSection = "General")
     {
         _main = main;
+        GitHubPermissions = new GitHubPermissionsViewModel(main);
         var s = main.Settings.Value;
 
         // 通用与外观
@@ -353,18 +357,14 @@ public sealed class SettingsViewModel : ObservableObject
 
     public void ApplySyncFilter()
     {
-        FilteredRepositorySyncRows.Clear();
         string q = SyncFilter.Trim();
-        foreach (var row in RepositorySyncRows)
-        {
-            if (q.Length == 0
-                || row.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
+        RepositorySyncRow[] filtered = q.Length == 0
+            ? RepositorySyncRows.ToArray()
+            : RepositorySyncRows.Where(row =>
+                row.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
                 || row.Group.Contains(q, StringComparison.OrdinalIgnoreCase)
-                || row.DisplayPath.Contains(q, StringComparison.OrdinalIgnoreCase))
-            {
-                FilteredRepositorySyncRows.Add(row);
-            }
-        }
+                || row.DisplayPath.Contains(q, StringComparison.OrdinalIgnoreCase)).ToArray();
+        FilteredRepositorySyncRows.ReplaceAll(filtered);
     }
 
     public void BatchSetRepositories(bool commit, bool push, bool merge)
@@ -416,18 +416,31 @@ public sealed class SettingsViewModel : ObservableObject
 
     public async Task RefreshProviderOrderAsync(CancellationToken token = default)
     {
+        if (_disposed) return;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
         ProviderOrderSummary = "正在检测本机登录状态…";
         try
         {
             var qwen = BuildDraftQwenOptions();
             var antigravity = new AntigravityOptions { Enabled = AntigravityEnabled, Model = AntigravityModel.Trim(), ExecutablePath = AntigravityExecutablePath.Trim(), TimeoutSeconds = ParseOr(AntigravityTimeoutSeconds, 90) };
             var codex = new CodexOptions { Enabled = CodexEnabled, Model = CodexModel.Trim(), ReasoningEffort = CodexReasoningEffort, ExecutablePath = CodexExecutablePath.Trim(), TimeoutSeconds = ParseOr(CodexTimeoutSeconds, 90) };
-            ProviderOrderSummary = await SummaryProviderOrder.DescribeAsync(qwen, token, codex, antigravity);
+            string summary = await SummaryProviderOrder.DescribeAsync(qwen, linked.Token, codex, antigravity);
+            if (!_disposed) ProviderOrderSummary = summary;
         }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            ProviderOrderSummary = "检测失败：" + AppLog.Clean(ex.Message);
+            if (!_disposed) ProviderOrderSummary = "检测失败：" + AppLog.Clean(ex.Message);
         }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+        GitHubPermissions.Dispose();
     }
 
     public QwenOptions BuildDraftQwenOptions()
@@ -528,67 +541,88 @@ public sealed class SettingsViewModel : ObservableObject
             // 验证 git.exe 可执行
             await new GitRunner(() => gitPath).RunAsync(null, ["--version"]);
 
-            // 若填写了新千问密钥，写入凭据管理器；若开启大模型且三个通道均无凭据则提示
-            if (!string.IsNullOrWhiteSpace(qwenApiKey))
-            {
-                QwenCredentials.Save(qwen, qwenApiKey.Trim());
-                _hasStoredQwenKey = true;
-            }
-            if (qwen.Enabled && !SummaryProviderOrder.AntigravityInstalled(antigravity) && !SummaryProviderOrder.CodexInstalled(codex)
+            // 先检查大模型可用性（暂不写入凭据，待所有检查通过后统一提交）。
+            bool hasNewQwenKey = !string.IsNullOrWhiteSpace(qwenApiKey);
+            if (qwen.Enabled && !hasNewQwenKey && !SummaryProviderOrder.AntigravityInstalled(antigravity) && !SummaryProviderOrder.CodexInstalled(codex)
                 && QwenCredentials.Read(qwen) is not { Length: > 0 })
                 throw new InvalidOperationException("已启用大模型总结，但未检测到 Antigravity/Codex 且未配置千问 API Key。");
 
-            // 开机自启动
-            if (StartupAvailable && StartupEnabled != _initialStartupEnabled)
-                StartupService.SetEnabled(StartupEnabled);
-
             var s = _main.Settings.Value;
-            s.GitExecutablePath = gitPath;
-            s.GitExecution.ReadTimeoutSeconds = readTimeout;
-            s.GitExecution.WriteTimeoutSeconds = writeTimeout;
-            s.Theme = Theme;
-            s.DiffUnifiedMode = DiffUnifiedMode;
-            s.DiffChangesOnly = DiffChangesOnly;
+            // 快照当前设置，以便磁盘保存失败时完整回滚内存状态与系统自启动项。
+            string snapshotJson = System.Text.Json.JsonSerializer.Serialize(s);
+            bool startupChanged = false;
+            try
+            {
+                if (hasNewQwenKey)
+                {
+                    QwenCredentials.Save(qwen, qwenApiKey.Trim());
+                    _hasStoredQwenKey = true;
+                }
 
-            // 自动同步
-            s.AutoUpload.AutoCommitEnabled = AutoCommitEnabled;
-            s.AutoUpload.AutoPushEnabled = AutoPushEnabled;
-            s.AutoUpload.QuietSeconds = quietSeconds;
-            s.AutoUpload.CheckIntervalSeconds = checkInterval;
-            s.AutoUpload.RetryMinutes = retryMinutes;
-            s.AutoMerge.Enabled = AutoMergeEnabled;
-            foreach (var row in RepositorySyncRows)
-                _main.ApplyRepositoryAutoSync(row.Path, row.AutoCommit, row.AutoPush, row.AutoMerge, save: false);
+                if (StartupAvailable && StartupEnabled != _initialStartupEnabled)
+                {
+                    StartupService.SetEnabled(StartupEnabled);
+                    startupChanged = true;
+                }
 
-            // AI
-            s.Antigravity = antigravity;
-            s.Codex = codex;
-            s.Qwen = qwen;
+                s.GitExecutablePath = gitPath;
+                s.GitExecution.ReadTimeoutSeconds = readTimeout;
+                s.GitExecution.WriteTimeoutSeconds = writeTimeout;
+                s.Theme = Theme;
+                s.DiffUnifiedMode = DiffUnifiedMode;
+                s.DiffChangesOnly = DiffChangesOnly;
 
-            // GitHub 与服务云
-            s.GitHub.AutoCreateMissingRepository = GitHubAutoCreate;
-            s.GitHub.Private = GitHubPrivate;
-            s.GitHub.ProxyUrl = GitHubProxyUrl.Trim();
-            if (githubEmailChanged) s.GitHub.CommitEmail = githubEmail;
-            s.ServiceCloud.BaseUrl = ServiceCloudBaseUrl.Trim().TrimEnd('/');
-            s.ServiceCloud.GitBaseUrl = ServiceCloudGitBaseUrl.Trim().TrimEnd('/');
-            s.ServiceCloud.ProxyUrl = ServiceCloudProxyUrl.Trim();
-            s.ServiceCloud.Username = ServiceCloudUsername.Trim();
+                // 自动同步
+                s.AutoUpload.AutoCommitEnabled = AutoCommitEnabled;
+                s.AutoUpload.AutoPushEnabled = AutoPushEnabled;
+                s.AutoUpload.QuietSeconds = quietSeconds;
+                s.AutoUpload.CheckIntervalSeconds = checkInterval;
+                s.AutoUpload.RetryMinutes = retryMinutes;
+                s.AutoMerge.Enabled = AutoMergeEnabled;
+                foreach (var row in RepositorySyncRows)
+                    _main.ApplyRepositoryAutoSync(row.Path, row.AutoCommit, row.AutoPush, row.AutoMerge, save: false);
 
-            // 发现与远端
-            s.RepositoryDiscovery.Enabled = DiscoveryEnabled;
-            s.RepositoryDiscovery.MaxDepth = discoveryDepth;
-            s.RepositoryDiscovery.MaxDirectories = discoveryMaxDirs;
-            s.RepositoryDiscovery.Roots = [.. DiscoveryRoots];
-            s.IgnoredRepositories = [.. IgnoredRepositories];
-            s.RemoteHosts ??= new();
-            s.RemoteHosts.Enabled = RemoteHostsEnabled;
-            s.RemoteHosts.SshExecutablePath = SshExecutablePath.Trim();
-            s.RemoteHosts.DiscoveryPort = remotePort;
-            s.RemoteHosts.ConnectTimeoutSeconds = remoteTimeout;
-            foreach (var host in RemoteHosts) host.Profile.Enabled = host.Enabled;
+                // AI
+                s.Antigravity = antigravity;
+                s.Codex = codex;
+                s.Qwen = qwen;
 
-            _main.Settings.Save();
+                // GitHub 与服务云
+                s.GitHub.AutoCreateMissingRepository = GitHubAutoCreate;
+                s.GitHub.Private = GitHubPrivate;
+                s.GitHub.ProxyUrl = GitHubProxyUrl.Trim();
+                if (githubEmailChanged) s.GitHub.CommitEmail = githubEmail;
+                s.ServiceCloud.BaseUrl = ServiceCloudBaseUrl.Trim().TrimEnd('/');
+                s.ServiceCloud.GitBaseUrl = ServiceCloudGitBaseUrl.Trim().TrimEnd('/');
+                s.ServiceCloud.ProxyUrl = ServiceCloudProxyUrl.Trim();
+                s.ServiceCloud.Username = ServiceCloudUsername.Trim();
+
+                // 发现与远端
+                s.RepositoryDiscovery.Enabled = DiscoveryEnabled;
+                s.RepositoryDiscovery.MaxDepth = discoveryDepth;
+                s.RepositoryDiscovery.MaxDirectories = discoveryMaxDirs;
+                s.RepositoryDiscovery.Roots = [.. DiscoveryRoots];
+                s.IgnoredRepositories = [.. IgnoredRepositories];
+                s.RemoteHosts ??= new();
+                s.RemoteHosts.Enabled = RemoteHostsEnabled;
+                s.RemoteHosts.SshExecutablePath = SshExecutablePath.Trim();
+                s.RemoteHosts.DiscoveryPort = remotePort;
+                s.RemoteHosts.ConnectTimeoutSeconds = remoteTimeout;
+                foreach (var host in RemoteHosts) host.Profile.Enabled = host.Enabled;
+
+                _main.Settings.Save();
+            }
+            catch
+            {
+                if (startupChanged)
+                {
+                    try { StartupService.SetEnabled(_initialStartupEnabled); }
+                    catch (Exception rollbackEx) { AppLog.Write("回滚开机自启动状态失败", rollbackEx); }
+                }
+                RestoreSettingsSnapshot(s, snapshotJson);
+                throw;
+            }
+
             ThemeService.Apply(Theme);
             _main.DiffUnifiedMode = DiffUnifiedMode;
             _main.DiffChangesOnly = DiffChangesOnly;
@@ -606,6 +640,31 @@ public sealed class SettingsViewModel : ObservableObject
             ValidationError = AppLog.Clean(ex.Message);
             return false;
         }
+    }
+
+    private static void RestoreSettingsSnapshot(AppSettings target, string snapshotJson)
+    {
+        try
+        {
+            var backup = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(snapshotJson);
+            if (backup is null) return;
+            target.GitExecutablePath = backup.GitExecutablePath;
+            target.GitExecution = backup.GitExecution;
+            target.Theme = backup.Theme;
+            target.DiffUnifiedMode = backup.DiffUnifiedMode;
+            target.DiffChangesOnly = backup.DiffChangesOnly;
+            target.AutoUpload = backup.AutoUpload;
+            target.AutoMerge = backup.AutoMerge;
+            target.Antigravity = backup.Antigravity;
+            target.Codex = backup.Codex;
+            target.Qwen = backup.Qwen;
+            target.GitHub = backup.GitHub;
+            target.ServiceCloud = backup.ServiceCloud;
+            target.RepositoryDiscovery = backup.RepositoryDiscovery;
+            target.IgnoredRepositories = backup.IgnoredRepositories;
+            target.RemoteHosts = backup.RemoteHosts;
+        }
+        catch (Exception ex) { AppLog.Write("回滚内存配置快照失败", ex); }
     }
 
     private static bool IsValidEmail(string email) => email.Length > 0 && email.Contains('@') && !email.Any(char.IsWhiteSpace);

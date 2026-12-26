@@ -60,16 +60,21 @@ public sealed partial class MainViewModel
             Status = "需要先获取远程版本，并确保本地已有提交。";
             return Task.CompletedTask;
         }
-        IsBusy = true;
-        try
+        var beforeChoice = VersionChoices.FirstOrDefault(item => item.Commit.Hash == remote.Hash && item.Source.StartsWith(RemoteSource + " ", StringComparison.Ordinal));
+        var afterChoice = VersionChoices.FirstOrDefault(item => item.Commit.Hash == _versions.LocalHead.Hash && item.Source.StartsWith("本地 ", StringComparison.Ordinal));
+        if (beforeChoice is null || afterChoice is null)
         {
-            ComparisonBefore = VersionChoices.First(item => item.Commit.Hash == remote.Hash && item.Source.StartsWith(RemoteSource + " ", StringComparison.Ordinal));
-            ComparisonAfter = VersionChoices.First(item => item.Commit.Hash == _versions.LocalHead.Hash && item.Source.StartsWith("本地 ", StringComparison.Ordinal));
+            Status = "当前版本列表中缺少目标提交，请先刷新仓库。";
+            return Task.CompletedTask;
+        }
+        using (SuppressSelection())
+        {
+            ComparisonBefore = beforeChoice;
+            ComparisonAfter = afterChoice;
             _followHeads = !selectedRemoteCommit;
             ActiveTab = VersionTab;
             IsShowingReadme = false;
         }
-        finally { IsBusy = false; }
         return NavigateWorkspaceAsync(loadFiles: true);
     }
 }

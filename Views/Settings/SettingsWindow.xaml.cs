@@ -1,13 +1,10 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
-using System.Windows.Controls;
 using GitManager.Services;
 using GitManager.ViewModels;
 using GitManager.ViewModels.Settings;
-using GitManager.Views.CommitMessages;
 using GitManager.Views.ServiceCloud;
-using Microsoft.Win32;
 
 namespace GitManager.Views.Settings;
 
@@ -24,11 +21,19 @@ public partial class SettingsWindow : Window
         _openServiceCloud = openServiceCloud;
         ViewModel = new SettingsViewModel(main, initialSection);
         InitializeComponent();
+        // 向窗口命名作用域暴露关键内部控件，便于无障碍定位与自动化检查访问。
+        RegisterName("GitHubManagementTokenBox", ServicesSection.TokenBox);
+        RegisterName("SaveGitHubManagementTokenButton", ServicesSection.SaveTokenButton);
         DataContext = ViewModel;
         ThemeService.Attach(this, "CardBrush");
         Loaded += async (_, _) => await ViewModel.RefreshProviderOrderAsync();
-        Loaded += (_, _) => InitializeGitHubPermissions();
-        Closed += (_, _) => { _closed = true; CloseGitHubPermissions(); };
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            AiSection.ClearQwenApiKey();
+            ServicesSection.ClearSecrets();
+            ViewModel.Dispose();
+        };
         NavList.SelectionChanged += (_, _) => ContentScroll.ScrollToTop();
     }
 
@@ -41,9 +46,9 @@ public partial class SettingsWindow : Window
         SaveButton.Content = "正在保存…";
         try
         {
-            if (await ViewModel.SaveAsync(QwenApiKeyBox.Password))
+            if (await ViewModel.SaveAsync(AiSection.QwenApiKey))
             {
-                QwenApiKeyBox.Password = "";
+                AiSection.ClearQwenApiKey();
                 CloseSafely(true);
             }
         }
@@ -69,44 +74,6 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void BrowseGitClicked(object sender, RoutedEventArgs e)
-    {
-        var picker = new OpenFileDialog { Title = "选择 git.exe", Filter = "Git 程序 (git.exe)|git.exe|可执行文件 (*.exe)|*.exe|所有文件|*.*" };
-        if (File.Exists(ViewModel.GitExecutablePath)) picker.InitialDirectory = Path.GetDirectoryName(ViewModel.GitExecutablePath);
-        if (picker.ShowDialog(this) == true) ViewModel.GitExecutablePath = picker.FileName;
-    }
-
-    private void BrowseAntigravityClicked(object sender, RoutedEventArgs e)
-    {
-        var picker = new OpenFileDialog { Title = "选择 agy.exe", Filter = "Antigravity CLI (agy.exe)|agy.exe|可执行文件 (*.exe)|*.exe|所有文件|*.*" };
-        if (File.Exists(ViewModel.AntigravityExecutablePath)) picker.InitialDirectory = Path.GetDirectoryName(ViewModel.AntigravityExecutablePath);
-        if (picker.ShowDialog(this) == true) ViewModel.AntigravityExecutablePath = picker.FileName;
-    }
-
-    private void BrowseCodexClicked(object sender, RoutedEventArgs e)
-    {
-        var picker = new OpenFileDialog { Title = "选择 Codex 可执行文件", Filter = "可执行文件 (*.exe;*.cmd)|*.exe;*.cmd|所有文件|*.*" };
-        if (picker.ShowDialog(this) == true) ViewModel.CodexExecutablePath = picker.FileName;
-    }
-
-    private void BrowseSshClicked(object sender, RoutedEventArgs e)
-    {
-        var picker = new OpenFileDialog { Title = "选择 ssh.exe", Filter = "SSH 程序 (ssh.exe)|ssh.exe|可执行文件 (*.exe)|*.exe|所有文件|*.*" };
-        if (File.Exists(ViewModel.SshExecutablePath)) picker.InitialDirectory = Path.GetDirectoryName(ViewModel.SshExecutablePath);
-        if (picker.ShowDialog(this) == true) ViewModel.SshExecutablePath = picker.FileName;
-    }
-
-    private void BatchEnableAllClicked(object sender, RoutedEventArgs e) => ViewModel.BatchSetRepositories(commit: true, push: true, merge: true);
-    private void BatchCommitOnlyClicked(object sender, RoutedEventArgs e) => ViewModel.BatchSetRepositories(commit: true, push: false, merge: false);
-    private void BatchDisableAllClicked(object sender, RoutedEventArgs e) => ViewModel.BatchSetRepositories(commit: false, push: false, merge: false);
-
-    private async void RefreshProviderOrderClicked(object sender, RoutedEventArgs e) => await ViewModel.RefreshProviderOrderAsync();
-
-    private void OpenUsageWindowClicked(object sender, RoutedEventArgs e)
-    {
-        new QwenUsageWindow(ViewModel.BuildDraftQwenOptions()) { Owner = this }.ShowDialog();
-    }
-
     private async void OpenServiceCloudClicked(object sender, RoutedEventArgs e)
     {
         if (_openServiceCloud is not null)
@@ -122,24 +89,6 @@ public partial class SettingsWindow : Window
                 await _main.SyncServiceCloudAfterLoginAsync();
         }
     }
-
-    private void AddDiscoveryRootClicked(object sender, RoutedEventArgs e)
-    {
-        var picker = new OpenFolderDialog { Title = "选择额外扫描根目录" };
-        if (picker.ShowDialog(this) == true) ViewModel.AddDiscoveryRoot(picker.FolderName);
-    }
-
-    private void RemoveDiscoveryRootClicked(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: string path }) ViewModel.RemoveDiscoveryRoot(path);
-    }
-
-    private void RestoreIgnoredClicked(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: string path }) ViewModel.RestoreIgnoredRepository(path);
-    }
-
-    private void ClearIgnoredClicked(object sender, RoutedEventArgs e) => ViewModel.ClearIgnoredRepositories();
 
     private void OpenLogsClicked(object sender, RoutedEventArgs e)
     {

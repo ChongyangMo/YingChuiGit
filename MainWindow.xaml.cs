@@ -31,6 +31,8 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             viewModel.PropertyChanged -= ViewModelPropertyChanged;
+            viewModel.Repositories.CollectionChanged -= RepositoriesCollectionChanged;
+            foreach (var bookmark in viewModel.Repositories) bookmark.PropertyChanged -= RepositoryGroupChanged;
             viewModel.Dispose();
         };
     }
@@ -89,12 +91,14 @@ public partial class MainWindow : Window
         _repositoriesView.LiveSortingProperties.Add(nameof(RepositoryBookmark.ListOrder));
         _repositoriesView.IsLiveSorting = true;
         _repositoriesView.Filter = FilterRepository;
-        ViewModel.Repositories.CollectionChanged += (_, e) =>
-        {
-            foreach (RepositoryBookmark bookmark in e.NewItems ?? Array.Empty<RepositoryBookmark>()) bookmark.PropertyChanged += RepositoryGroupChanged;
-            foreach (RepositoryBookmark bookmark in e.OldItems ?? Array.Empty<RepositoryBookmark>()) bookmark.PropertyChanged -= RepositoryGroupChanged;
-        };
+        ViewModel.Repositories.CollectionChanged += RepositoriesCollectionChanged;
         foreach (var bookmark in ViewModel.Repositories) bookmark.PropertyChanged += RepositoryGroupChanged;
+    }
+
+    private void RepositoriesCollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+    {
+        foreach (RepositoryBookmark bookmark in e.NewItems ?? Array.Empty<RepositoryBookmark>()) bookmark.PropertyChanged += RepositoryGroupChanged;
+        foreach (RepositoryBookmark bookmark in e.OldItems ?? Array.Empty<RepositoryBookmark>()) bookmark.PropertyChanged -= RepositoryGroupChanged;
     }
 
     private bool FilterRepository(object item)
@@ -191,7 +195,7 @@ public partial class MainWindow : Window
 
     private async void RepositoryChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (ViewModel.IsBusy || RepositoryList.SelectedItem is not RepositoryBookmark repository || repository == ViewModel.Repository) return;
+        if (ViewModel.IsBusy || ViewModel.IsSuppressingSelection || RepositoryList.SelectedItem is not RepositoryBookmark repository || repository == ViewModel.Repository) return;
         await ViewModel.OpenRepositoryAsync(repository.Path);
     }
 
@@ -218,25 +222,25 @@ public partial class MainWindow : Window
     private void RestoreStatusModalClicked(object sender, RoutedEventArgs e) => ViewModel.RestoreStatusModal();
     private void SelectAllClicked(object sender, RoutedEventArgs e) { foreach (var file in ViewModel.Changes) file.Selected = true; }
     private void SelectNoneClicked(object sender, RoutedEventArgs e) { foreach (var file in ViewModel.Changes) file.Selected = false; }
-    private async void ChangeSelected(object sender, SelectionChangedEventArgs e) { if (!ViewModel.IsBusy) await ViewModel.ShowChangeAsync(); }
+    private async void ChangeSelected(object sender, SelectionChangedEventArgs e) { if (!ViewModel.IsBusy && !ViewModel.IsSuppressingSelection) await ViewModel.ShowChangeAsync(); }
 
     private async void CommitSelected(object sender, SelectionChangedEventArgs e)
     {
-        if (ViewModel.IsBusy || ViewModel.IsUpdatingHistorySelection || sender is not ListBox list) return;
+        if (ViewModel.IsBusy || ViewModel.IsSuppressingSelection || ViewModel.IsUpdatingHistorySelection || sender is not ListBox list) return;
         ViewModel.SelectedCommit = list.SelectedItem as CommitInfo;
         await ViewModel.ShowCommitAsync();
     }
 
     private async void HistoryFileSelected(object sender, SelectionChangedEventArgs e)
     {
-        if (ViewModel.IsBusy || ViewModel.IsUpdatingHistorySelection || sender is not ListBox list) return;
+        if (ViewModel.IsBusy || ViewModel.IsSuppressingSelection || ViewModel.IsUpdatingHistorySelection || sender is not ListBox list) return;
         ViewModel.SelectedHistoryFile = list.SelectedItem as HistoryFile;
         await ViewModel.ShowChangeAsync();
     }
 
     private async void TabChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (e.Source != WorkspaceTabs || ViewModel.IsBusy) return;
+        if (e.Source != WorkspaceTabs || ViewModel.IsBusy || ViewModel.IsSuppressingSelection) return;
         ViewModel.ActiveTab = WorkspaceTabs.SelectedIndex;
         await ViewModel.ShowActiveTabAsync();
     }

@@ -41,7 +41,7 @@ public sealed partial class GitRepositoryService
             localBranch = attached ? branchResult.Output.Trim() : "分离 HEAD";
             local = headResult.ExitCode == 0 ? (await ReadCommitsAsync(root, headResult.Output.Trim(), 1)).First() : null;
         }
-        await Task.WhenAll(metadataTask, remotesTask, referencesTask);
+        await Task.WhenAll(metadataTask, remotesTask, referencesTask, addressesTask);
         string metadata = (await metadataTask).Output.Trim();
         bool merging = Remote.RemoteRepositoryPath.IsRemote(root)
             ? (await Runner.RunAsync(root, ["rev-parse", "--verify", "-q", "MERGE_HEAD"], true)).ExitCode == 0
@@ -73,7 +73,10 @@ public sealed partial class GitRepositoryService
             if (name.Length == 0)
             {
                 var remoteHead = await Runner.RunAsync(root, ["symbolic-ref", "--quiet", "refs/remotes/" + remoteName + "/HEAD"], true);
-                if (remoteHead.ExitCode == 0) name = remoteHead.Output.Trim()[("refs/remotes/" + remoteName + "/").Length..];
+                string remotePrefix = "refs/remotes/" + remoteName + "/";
+                string remoteHeadRef = remoteHead.Output.Trim();
+                if (remoteHead.ExitCode == 0 && remoteHeadRef.StartsWith(remotePrefix, StringComparison.Ordinal))
+                    name = remoteHeadRef[remotePrefix.Length..];
                 else name = branches.FirstOrDefault(item => item.RemoteName == remoteName)?.Name ?? "";
             }
             if (name.Length > 0) { target = new(remoteName, name); if (!branches.Contains(target)) branches.Add(target); }
@@ -90,7 +93,9 @@ public sealed partial class GitRepositoryService
                 if (local is not null)
                 {
                     string[] counts = (await Run(root, "rev-list", "--left-right", "--count", local.Hash + "..." + resolved.Output.Trim())).Output.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-                    ahead = int.Parse(counts[0]); behind = int.Parse(counts[1]);
+                    if (counts.Length < 2 || !int.TryParse(counts[0], out int aheadCount) || !int.TryParse(counts[1], out int behindCount))
+                        throw new InvalidOperationException("无法解析本地与远程提交数量。");
+                    ahead = aheadCount; behind = behindCount;
                     var ancestor = await Runner.RunAsync(root, ["merge-base", local.Hash, resolved.Output.Trim()], true);
                     if (ancestor.ExitCode is not (0 or 1)) throw new InvalidOperationException("读取版本关系失败：" + ancestor.Error);
                     common = ancestor.ExitCode == 0;

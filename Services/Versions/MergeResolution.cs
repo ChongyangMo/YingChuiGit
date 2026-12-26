@@ -41,7 +41,7 @@ public sealed partial class GitRepositoryService
             }
             else
             {
-                string file = Path.Combine(root, path);
+                string file = ResolveInsideRoot(root, path);
                 if (File.Exists(file) && new FileInfo(file).Length <= PreviewLimit)
                 {
                     string text = await File.ReadAllTextAsync(file);

@@ -1,0 +1,201 @@
+<UserControl x:Class="GitManager.Views.Settings.Sections.SyncSettingsSection"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="../SettingsStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <StackPanel>
+        <TextBlock Text="自动同步" Style="{StaticResource SectionHeading}" />
+        <TextBlock Text="将自动同步拆分为“自动提交到本地”“自动推送到远程”“自动拉取合并”三项独立开关，既可全局控制，也可按每个仓库单独开关。" Style="{StaticResource SectionLead}" />
+
+        <Border Style="{StaticResource SettingsCard}">
+            <StackPanel>
+                <TextBlock Text="全局总开关" Style="{StaticResource GroupHeader}" />
+
+                <DockPanel Margin="0,0,0,12">
+                    <Border DockPanel.Dock="Right" Style="{StaticResource StatusPill}">
+                        <TextBlock Text="{Binding AutoCommitStatusLabel}" FontSize="11.5" FontWeight="SemiBold">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding AutoCommitEnabled}" Value="True">
+                                            <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Border>
+                    <StackPanel>
+                        <CheckBox Content="自动提交到本地仓库" FontWeight="SemiBold" IsChecked="{Binding AutoCommitEnabled}" />
+                        <TextBlock Text="工作区改动停止修改达到等待时长后，自动生成中文提交说明并提交到本地分支（不推送到远程）。" Style="{StaticResource SubHint}" Margin="22,3,12,0" />
+                    </StackPanel>
+                </DockPanel>
+
+                <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Margin="0,0,0,12" />
+
+                <DockPanel Margin="0,0,0,12">
+                    <Border DockPanel.Dock="Right" Style="{StaticResource StatusPill}">
+                        <TextBlock Text="{Binding AutoPushStatusLabel}" FontSize="11.5" FontWeight="SemiBold">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding AutoPushEnabled}" Value="True">
+                                            <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Border>
+                    <StackPanel>
+                        <CheckBox Content="自动推送到远程（GitHub / 服务云等）" FontWeight="SemiBold" IsChecked="{Binding AutoPushEnabled}" />
+                        <TextBlock Text="将本地尚未推送的提交自动推送到已配置的远程仓库；关闭后仅保留本地提交，不会自动推送到 GitHub。" Style="{StaticResource SubHint}" Margin="22,3,12,0" />
+                    </StackPanel>
+                </DockPanel>
+
+                <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Margin="0,0,0,12" />
+
+                <DockPanel>
+                    <Border DockPanel.Dock="Right" Style="{StaticResource StatusPill}">
+                        <TextBlock Text="{Binding AutoMergeStatusLabel}" FontSize="11.5" FontWeight="SemiBold">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding AutoMergeEnabled}" Value="True">
+                                            <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Border>
+                    <StackPanel>
+                        <CheckBox Content="自动拉取并合并远程更新" FontWeight="SemiBold" IsChecked="{Binding AutoMergeEnabled}" />
+                        <TextBlock Text="后台定时获取远程更新：远程领先时自动快进拉取，双方均有新提交时自动合并，遇冲突暂停并保留现场。" Style="{StaticResource SubHint}" Margin="22,3,12,0" />
+                    </StackPanel>
+                </DockPanel>
+            </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource SettingsCard}">
+            <StackPanel>
+                <TextBlock Text="触发时机与频率" Style="{StaticResource GroupHeader}" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="改动静止等待（秒）" Style="{StaticResource SubHint}" Margin="0,0,0,4" />
+                        <TextBox Text="{Binding QuietSeconds, UpdateSourceTrigger=PropertyChanged}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="后台扫描间隔（秒）" Style="{StaticResource SubHint}" Margin="0,0,0,4" />
+                        <TextBox Text="{Binding CheckIntervalSeconds, UpdateSourceTrigger=PropertyChanged}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="4">
+                        <TextBlock Text="失败重试等待（分钟）" Style="{StaticResource SubHint}" Margin="0,0,0,4" />
+                        <TextBox Text="{Binding RetryMinutes, UpdateSourceTrigger=PropertyChanged}" />
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource SettingsCard}">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,10">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button Content="全部开启" Style="{StaticResource CompactButton}" Margin="0,0,6,0" Click="BatchEnableAllClicked" />
+                        <Button Content="仅本地提交" Style="{StaticResource CompactButton}" Margin="0,0,6,0" Click="BatchCommitOnlyClicked" ToolTip="仅开启自动提交到本地，关闭远程推送与拉取" />
+                        <Button Content="全部关闭" Style="{StaticResource CompactButton}" Click="BatchDisableAllClicked" />
+                    </StackPanel>
+                    <TextBlock Text="各仓库独立策略与当前状态" Style="{StaticResource GroupHeader}" Margin="0" VerticalAlignment="Center" />
+                </DockPanel>
+
+                <TextBox Text="{Binding SyncFilter, UpdateSourceTrigger=PropertyChanged}" Tag="按仓库名称、远程分组或路径筛选…" Margin="0,0,0,10" />
+
+                <Border Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6,6,0,0" Padding="10,7">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="86" />
+                            <ColumnDefinition Width="86" />
+                            <ColumnDefinition Width="72" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="仓库 / 最近同步状态" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" />
+                        <TextBlock Grid.Column="1" Text="自动提交(本地)" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center" />
+                        <TextBlock Grid.Column="2" Text="自动推送(远程)" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center" />
+                        <TextBlock Grid.Column="3" Text="自动拉取" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center" />
+                    </Grid>
+                </Border>
+
+                <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,0,1,1" CornerRadius="0,0,6,6">
+                    <StackPanel>
+                        <ItemsControl ItemsSource="{Binding FilteredRepositorySyncRows}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="10,8">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="86" />
+                                                <ColumnDefinition Width="86" />
+                                                <ColumnDefinition Width="72" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Margin="0,0,8,0">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="190" />
+                                                    <Border Background="{DynamicResource BadgeBgBrush}" CornerRadius="4" Padding="5,1" Margin="6,0,0,0" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Group}" FontSize="10.5" Foreground="{DynamicResource BadgeTextBrush}" />
+                                                    </Border>
+                                                </StackPanel>
+                                                <TextBlock Text="{Binding DisplayPath}" FontSize="11" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" ToolTip="{Binding DisplayPath}" />
+                                                <TextBlock Text="{Binding LastStatus}" FontSize="11" Foreground="{DynamicResource AccentBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"
+                                                           Visibility="{Binding HasLastStatus, Converter={StaticResource BoolVisibility}}" />
+                                            </StackPanel>
+                                            <CheckBox Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                      IsChecked="{Binding AutoCommit}"
+                                                      IsEnabled="{Binding DataContext.AutoCommitEnabled, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                      ToolTip="改动停止后自动提交到本地" />
+                                            <CheckBox Grid.Column="2" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                      IsChecked="{Binding AutoPush}"
+                                                      IsEnabled="{Binding DataContext.AutoPushEnabled, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                      ToolTip="自动推送本地提交到远程（GitHub 等）" />
+                                            <CheckBox Grid.Column="3" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                      IsChecked="{Binding AutoMerge}"
+                                                      IsEnabled="{Binding DataContext.AutoMergeEnabled, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                      ToolTip="自动拉取并合并远程更新" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="暂未添加仓库" HorizontalAlignment="Center" Margin="0,16" Foreground="{DynamicResource MutedBrush}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasRepositories}" Value="False">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

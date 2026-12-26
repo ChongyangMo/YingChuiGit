@@ -64,8 +64,10 @@ public sealed partial class GitRepositoryService
 
     private async Task CheckVersionUnchangedAsync(string root, VersionSnapshot state)
     {
-        string hash = (await Run(root, "rev-parse", "HEAD")).Output.Trim();
-        string branch = (await Run(root, "symbolic-ref", "--short", "HEAD")).Output.Trim();
+        var hashResult = await Runner.RunAsync(root, ["rev-parse", "--verify", "HEAD"], allowFailure: true);
+        var branchResult = await Runner.RunAsync(root, ["symbolic-ref", "--quiet", "--short", "HEAD"], allowFailure: true);
+        string hash = hashResult.ExitCode == 0 ? hashResult.Output.Trim() : "";
+        string branch = branchResult.ExitCode == 0 ? branchResult.Output.Trim() : "分离 HEAD";
         if (hash != state.LocalHead?.Hash || branch != state.LocalBranch) throw new InvalidOperationException("仓库版本已变化，请刷新后重试。");
     }
 }

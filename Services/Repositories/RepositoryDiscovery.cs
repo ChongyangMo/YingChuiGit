@@ -8,9 +8,10 @@ public sealed class RepositoryDiscovery(GitRepositoryService git)
 {
     private static readonly HashSet<string> SkippedNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".git", ".svn", ".hg", ".vs", ".idea", "venv",
+        ".git", ".svn", ".hg", ".vs", ".idea", "venv", ".venv",
         "__pycache__", ".cache", "bin", "obj", "publish",
-        "artifacts", "target", "dist", "build", "packages", "vendor"
+        "artifacts", "target", "dist", "build", "packages", "vendor",
+        "deriveddata", ".build", ".swiftpm", ".dart_tool", "pods", "carthage", ".trash"
     };
 
     // 跳过隐藏目录（如 .sdk / .pio，但保留 .claude 工作树目录）以及常见依赖和构建产物目录。

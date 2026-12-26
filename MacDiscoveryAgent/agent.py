@@ -5,6 +5,7 @@
 不提供任何写接口或远程命令执行能力；所有 Git 读写仍由 Windows 侧通过 SSH 密钥通道执行。
 """
 
+import collections
 import getpass
 import json
 import os
@@ -16,6 +17,8 @@ import time
 from datetime import datetime, timezone
 
 DEFAULT_CONFIG_PATH = os.path.expanduser("~/.config/gitmanager-discovery/config.json")
+MAX_UDP_PAYLOAD_BYTES = 58000
+MIN_FORCE_REFRESH_INTERVAL = 5.0
 SKIPPED_DIRS = {
     ".git",
     ".svn",
@@ -96,14 +99,15 @@ def verify_repository(git_path: str, directory: str) -> str:
         if os.path.realpath(directory) != resolved:
             return ""
         return resolved
-    except Exception:
+    except Exception as exc:
+        log(f"校验仓库目录失败 {directory}：{exc}")
         return ""
 
 
 def scan_repositories(config: dict) -> list:
     found = set()
     visited = set()
-    queue = []
+    queue = collections.deque()
     for root in config["roots"]:
         if not os.path.isdir(root):
             continue
@@ -121,7 +125,7 @@ def scan_repositories(config: dict) -> list:
     while queue:
         if time.monotonic() >= deadline or scanned >= max_dirs:
             break
-        current, depth = queue.pop(0)
+        current, depth = queue.popleft()
         scanned += 1
         if is_git_marker(current):
             verified = verify_repository(git_path, current)
@@ -165,7 +169,13 @@ class RepositoryCache:
     def snapshot(self, force: bool = False) -> dict:
         with self._lock:
             now = time.monotonic()
-            if force or (now - self._updated_at) >= self._config["cache_seconds"]:
+            elapsed = now - self._updated_at
+            should_refresh = (
+                self._updated_at == 0.0
+                or elapsed >= self._config["cache_seconds"]
+                or (force and elapsed >= MIN_FORCE_REFRESH_INTERVAL)
+            )
+            if should_refresh:
                 try:
                     self._config = load_config(self._config_path)
                 except Exception as exc:
@@ -186,6 +196,20 @@ class RepositoryCache:
                 "repositories": list(self._repos),
                 "scannedAt": self._scanned_iso,
             }
+
+
+def encode_bounded_response(response: dict) -> bytes:
+    encoded = json.dumps(response, ensure_ascii=False).encode("utf-8")
+    if len(encoded) <= MAX_UDP_PAYLOAD_BYTES:
+        return encoded
+    repos = list(response.get("repositories") or [])
+    trimmed = dict(response)
+    while repos and len(encoded) > MAX_UDP_PAYLOAD_BYTES:
+        repos.pop()
+        trimmed["repositories"] = repos
+        encoded = json.dumps(trimmed, ensure_ascii=False).encode("utf-8")
+    log(f"发现响应超过 UDP 报文上限，已截断至 {len(repos)} 个仓库")
+    return encoded
 
 
 def serve(config_path: str) -> None:
@@ -222,7 +246,7 @@ def serve(config_path: str) -> None:
         if "nonce" in request and isinstance(request["nonce"], str):
             response["nonce"] = request["nonce"][:64]
         try:
-            encoded = json.dumps(response, ensure_ascii=False).encode("utf-8")
+            encoded = encode_bounded_response(response)
             sock.sendto(encoded, address)
             log(f"已响应来自 {address[0]}:{address[1]} 的发现请求（仓库数={len(response['repositories'])}）")
         except OSError as exc:

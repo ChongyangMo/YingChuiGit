@@ -55,13 +55,20 @@ public sealed partial class GitRepositoryService
             if (file.IsUntracked)
                 throw new InvalidOperationException("远端仓库暂不支持直接删除未跟踪文件，请在远端主机处理。");
             string[] remotePaths = file.Paths.Distinct(StringComparer.Ordinal).ToArray();
-            await RunWithPathsAsync(root, ["restore", "--staged", "--worktree"], remotePaths);
+            var remoteHead = await Runner.RunAsync(root, ["rev-parse", "--verify", "HEAD"], true);
+            if (file.IndexState == 'A' || remoteHead.ExitCode != 0)
+            {
+                await RunWithPathsAsync(root, ["rm", "--cached", "-f", "--ignore-unmatch"], remotePaths);
+                AppLog.Write("已取消远端新增文件暂存：" + file.Path);
+                return;
+            }
+            await RunWithPathsAsync(root, ["restore", "--source=HEAD", "--staged", "--worktree"], remotePaths);
             AppLog.Write("已撤销远端文件改动：" + file.Path);
             return;
         }
         if (file.IsUntracked)
         {
-            string fullPath = Path.Combine(root, file.Path.Replace('/', Path.DirectorySeparatorChar));
+            string fullPath = ResolveInsideRoot(root, file.Path);
             if (File.Exists(fullPath))
                 Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(fullPath, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
             else if (Directory.Exists(fullPath))
@@ -76,7 +83,7 @@ public sealed partial class GitRepositoryService
         if (file.IndexState == 'A' || !hasHead)
         {
             await RunWithPathsAsync(root, ["rm", "--cached", "-f", "--ignore-unmatch"], paths);
-            string fullPath = Path.Combine(root, file.Path.Replace('/', Path.DirectorySeparatorChar));
+            string fullPath = ResolveInsideRoot(root, file.Path);
             if (File.Exists(fullPath))
                 Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(fullPath, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
             AppLog.Write("已撤销新增文件并移到回收站：" + file.Path);
@@ -85,7 +92,7 @@ public sealed partial class GitRepositoryService
         await RunWithPathsAsync(root, ["restore", "--source=HEAD", "--staged", "--worktree"], paths);
         if (file.OriginalPath is not null && !string.Equals(file.OriginalPath, file.Path, StringComparison.OrdinalIgnoreCase))
         {
-            string renamedPath = Path.Combine(root, file.Path.Replace('/', Path.DirectorySeparatorChar));
+            string renamedPath = ResolveInsideRoot(root, file.Path);
             if (File.Exists(renamedPath))
                 Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(renamedPath, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
         }
@@ -156,9 +163,36 @@ public sealed partial class GitRepositoryService
 
     public static void ValidateRemote(string url)
     {
-        if (string.IsNullOrWhiteSpace(url) || url.StartsWith('-') || url.Any(char.IsControl)) throw new InvalidOperationException("请输入有效的远程仓库地址。");
-        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http" && !string.IsNullOrEmpty(uri.UserInfo))
-            throw new InvalidOperationException("请勿在地址中填写密码或令牌，请使用 Git 凭据管理器登录。");
+        string trimmed = url?.Trim() ?? "";
+        if (trimmed.Length == 0 || trimmed.StartsWith('-') || trimmed.Any(char.IsControl))
+            throw new InvalidOperationException("请输入有效的远程仓库地址。");
+        if (trimmed.StartsWith("ext::", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("fd::", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Contains("::", StringComparison.Ordinal))
+            throw new InvalidOperationException("不支持危险的 Git 传输协议地址。");
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        {
+            if (uri.Scheme is "https" or "http")
+            {
+                if (!string.IsNullOrEmpty(uri.UserInfo))
+                    throw new InvalidOperationException("请勿在地址中填写密码或令牌，请使用 Git 凭据管理器登录。");
+                return;
+            }
+            if (uri.Scheme is "ssh" or "git" or "file") return;
+            if (!Path.IsPathRooted(trimmed))
+                throw new InvalidOperationException($"不支持的远程仓库协议：{uri.Scheme}");
+        }
+    }
+
+    internal static string ResolveInsideRoot(string root, string relativePath)
+    {
+        string fullRoot = Path.GetFullPath(root);
+        string normalizedRoot = fullRoot.EndsWith(Path.DirectorySeparatorChar) ? fullRoot : fullRoot + Path.DirectorySeparatorChar;
+        string candidate = Path.GetFullPath(Path.Combine(fullRoot, relativePath.Replace('/', Path.DirectorySeparatorChar)));
+        if (!candidate.Equals(fullRoot, StringComparison.OrdinalIgnoreCase)
+            && !candidate.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("文件路径超出仓库根目录范围：" + relativePath);
+        return candidate;
     }
 
     private async Task RunWithPathsAsync(string root, IEnumerable<string> command, IEnumerable<string> paths, string? remote = null)
@@ -181,6 +215,10 @@ public sealed partial class GitRepositoryService
             if (arguments[0] == "commit") await RunWithCommitIdentityAsync(root, arguments, remote: remote);
             else await Runner.RunAsync(root, arguments);
         }
-        finally { if (File.Exists(file)) File.Delete(file); }
+        finally
+        {
+            try { if (File.Exists(file)) File.Delete(file); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AppLog.Write("清理临时路径清单失败", ex); }
+        }
     }
 }

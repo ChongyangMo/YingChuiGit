@@ -113,7 +113,7 @@ public sealed class RepositoryCopyReader(GitRepositoryService git)
                 files[path] = RepositoryFileFingerprint.Unique(info.Length, info.LastWriteTimeUtc.Ticks);
                 continue;
             }
-            using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.SequentialScan);
+            using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 81920, FileOptions.SequentialScan);
             files[path] = Fingerprint(stream, token);
         }
         progress?.Report(new(entry.Snapshot.Number, $"文件比较完成 {files.Count}/{entry.Paths.Length}"));

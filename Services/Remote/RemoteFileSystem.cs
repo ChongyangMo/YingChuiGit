@@ -51,8 +51,22 @@ print(json.dumps({"exists": hit}))
         string script = """
 import json, os, sys
 req = json.load(sys.stdin)
-root = req["root"]
-existing = [p for p in req["paths"] if os.path.lexists(os.path.join(root, p))]
+root = os.path.abspath(req["root"])
+def safe_join(base, rel):
+    if not isinstance(rel, str) or not rel or os.path.isabs(rel):
+        return None
+    full = os.path.abspath(os.path.join(base, rel))
+    try:
+        if os.path.commonpath([base, full]) != base:
+            return None
+    except ValueError:
+        return None
+    return full
+existing = []
+for p in req["paths"]:
+    full = safe_join(root, p)
+    if full is not None and os.path.lexists(full):
+        existing.append(p)
 print(json.dumps({"existing": existing}))
 """;
         var dto = await RunPythonJsonAsync<ExistingPathsResult>(alias, script, new { root = remoteDir, paths }, TimeSpan.FromSeconds(20), token).ConfigureAwait(false);
@@ -65,7 +79,19 @@ print(json.dumps({"existing": existing}))
         string script = """
 import json, os, sys
 req = json.load(sys.stdin)
-full = os.path.join(req["root"], req["path"])
+root = os.path.abspath(req["root"])
+rel = req["path"]
+if not isinstance(rel, str) or not rel or os.path.isabs(rel):
+    print(json.dumps({"exists": False}))
+    sys.exit(0)
+full = os.path.abspath(os.path.join(root, rel))
+try:
+    if os.path.commonpath([root, full]) != root:
+        print(json.dumps({"exists": False}))
+        sys.exit(0)
+except ValueError:
+    print(json.dumps({"exists": False}))
+    sys.exit(0)
 if not os.path.isfile(full):
     print(json.dumps({"exists": False}))
     sys.exit(0)
@@ -139,25 +165,39 @@ print(json.dumps({"found": True, "path": full, "text": text}))
     }
 
     public async Task<Dictionary<string, RemoteWorkingFileInfo>> InspectWorkingFilesAsync(string root,
-        IReadOnlyList<(string Path, bool NeedText)> requests, string gitPath, CancellationToken token = default)
+        IReadOnlyList<(string Path, bool NeedText)> requests, string gitPath, CancellationToken token = default, int maxTextBytes = 2 * 1024 * 1024)
     {
         var (alias, remoteDir) = RemoteRepositoryPath.Parse(root);
         if (requests.Count == 0) return [];
         string script = """
 import hashlib, json, os, subprocess, sys
 req = json.load(sys.stdin)
-root = req["root"]
+root = os.path.abspath(req["root"])
 git_path = req["gitPath"]
+max_text_bytes = int(req.get("maxTextBytes") or 2097152)
+def safe_join(base, rel):
+    if not isinstance(rel, str) or not rel or os.path.isabs(rel):
+        return None
+    full = os.path.abspath(os.path.join(base, rel))
+    try:
+        if os.path.commonpath([base, full]) != base:
+            return None
+    except ValueError:
+        return None
+    return full
 items = []
 for entry in req["files"]:
     rel = entry["path"]
     need_text = bool(entry["needText"])
-    full = os.path.join(root, rel)
+    full = safe_join(root, rel)
     info = {
         "path": rel, "exists": False, "isFile": False, "isDirectory": False,
         "isLink": False, "linkTarget": None, "contentHash": "不存在",
         "text": None, "isBinary": False, "invalidUtf8": False
     }
+    if full is None:
+        items.append(info)
+        continue
     if os.path.islink(full):
         target = os.readlink(full)
         info["exists"] = True
@@ -167,8 +207,11 @@ for entry in req["files"]:
     elif os.path.isdir(full):
         info["exists"] = True
         info["isDirectory"] = True
-        proc = subprocess.run([git_path, "-C", full, "rev-parse", "--verify", "HEAD"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
-        info["contentHash"] = proc.stdout if proc.returncode == 0 else ""
+        try:
+            proc = subprocess.run([git_path, "-C", full, "rev-parse", "--verify", "HEAD"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=5, check=False)
+            info["contentHash"] = proc.stdout.strip() if proc.returncode == 0 else ""
+        except subprocess.TimeoutExpired:
+            info["contentHash"] = ""
     elif os.path.isfile(full):
         info["exists"] = True
         info["isFile"] = True
@@ -181,12 +224,13 @@ for entry in req["files"]:
                 h.update(chunk)
         info["contentHash"] = h.hexdigest().upper()
         if need_text:
+            size = os.path.getsize(full)
             with open(full, "rb") as f:
-                head = f.read(4096)
+                head = f.read(min(4096, max_text_bytes))
                 if b"\x00" in head:
                     info["isBinary"] = True
-                else:
-                    rest = f.read()
+                elif size <= max_text_bytes:
+                    rest = f.read(max(0, max_text_bytes - len(head)))
                     raw = head + rest
                     if b"\x00" in raw:
                         info["isBinary"] = True
@@ -195,6 +239,13 @@ for entry in req["files"]:
                             info["text"] = raw.decode("utf-8-sig")
                         except UnicodeDecodeError:
                             info["invalidUtf8"] = True
+                else:
+                    rest = f.read(max(0, max_text_bytes - len(head)))
+                    raw = head + rest
+                    if b"\x00" in raw:
+                        info["isBinary"] = True
+                    else:
+                        info["text"] = raw.decode("utf-8-sig", errors="replace") + "\n[内容超出单文件上限，已截断]"
     items.append(info)
 print(json.dumps({"items": items}))
 """;
@@ -202,6 +253,7 @@ print(json.dumps({"items": items}))
         {
             root = remoteDir,
             gitPath,
+            maxTextBytes = Math.Max(4096, maxTextBytes),
             files = requests.Select(item => new { path = item.Path, needText = item.NeedText }).ToArray()
         };
         var dto = await RunPythonJsonAsync<InspectResultDto>(alias, script, payload, TimeSpan.FromSeconds(60), token).ConfigureAwait(false);
@@ -223,11 +275,18 @@ print(json.dumps({"items": items}))
         string script = """
 import json, os, sys, time
 req = json.load(sys.stdin)
-root = req["root"]
+root = os.path.abspath(req["root"])
 now = time.time()
 latest = 0.0
 for rel in req["paths"]:
-    full = os.path.join(root, rel)
+    if not isinstance(rel, str) or not rel or os.path.isabs(rel):
+        continue
+    full = os.path.abspath(os.path.join(root, rel))
+    try:
+        if os.path.commonpath([root, full]) != root:
+            continue
+    except ValueError:
+        continue
     cur = full
     while cur:
         try:
@@ -237,7 +296,7 @@ for rel in req["paths"]:
             break
         except OSError:
             parent = os.path.dirname(cur)
-            if parent == cur:
+            if parent == cur or parent < root:
                 break
             cur = parent
 age = max(0.0, now - latest) if latest > 0 else -1.0
@@ -251,13 +310,13 @@ print(json.dumps({"ageSeconds": age}))
     public async Task<IReadOnlyList<string>> DiscoverRepositoriesViaSshAsync(RemoteHostProfile host, CancellationToken token = default)
     {
         string script = """
-import json, os, subprocess, sys, time
+import collections, json, os, subprocess, sys, time
 req = json.load(sys.stdin)
 git_path = req["gitPath"]
 max_depth = max(0, min(10, int(req["maxDepth"])))
 roots = [os.path.expanduser(p) for p in req["roots"] if p]
 skip = {".git",".svn",".hg",".vs",".idea","node_modules","managed_components","vendor","third_party","thirdparty","3rdparty","deps","bin","obj","publish","artifacts","target","dist","build","deriveddata",".build",".swiftpm",".dart_tool","pods","carthage",".venv","venv","__pycache__",".cache","packages","library",".trash","archive"}
-visited, found, queue = set(), set(), []
+visited, found, queue = set(), set(), collections.deque()
 for r in roots:
     if os.path.isdir(r):
         real = os.path.realpath(r)
@@ -267,7 +326,7 @@ for r in roots:
 deadline = time.monotonic() + 12.0
 scanned = 0
 while queue and time.monotonic() < deadline and scanned < 20000:
-    cur, depth = queue.pop(0)
+    cur, depth = queue.popleft()
     scanned += 1
     marker = os.path.join(cur, ".git")
     if os.path.isdir(marker) or os.path.isfile(marker):

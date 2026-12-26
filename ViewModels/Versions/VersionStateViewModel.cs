@@ -81,7 +81,7 @@ public sealed partial class MainViewModel
         string rest = full.StartsWith(subject, StringComparison.Ordinal) ? full[subject.Length..].Trim() : full;
         return rest;
     }
-    private string FetchKey => Root + "\0" + _versions?.RemoteName + "\0" + _versions?.RemoteUrl;
+    private string FetchKey => Repository is { } repo ? repo.Path + "\0" + _versions?.RemoteName + "\0" + _versions?.RemoteUrl : "";
     public string FetchStateText => !HasRepository || _versions?.HasRemote != true ? "尚未设置远程仓库"
         : _backgroundFetchKey == FetchKey ? "正在后台获取远程版本"
         : _fetchErrors.ContainsKey(FetchKey) ? "获取失败，显示远程缓存"

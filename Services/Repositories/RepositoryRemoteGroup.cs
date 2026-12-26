@@ -17,7 +17,8 @@ public static class RepositoryRemoteGroup
         if (remote.Trim() == serviceCloudUrl.Trim() || host.Equals(Host(serviceCloudUrl), StringComparison.OrdinalIgnoreCase)
             || host.Equals(Host(serviceCloudBaseUrl), StringComparison.OrdinalIgnoreCase)
             || host.Equals(Host(serviceCloudGitBaseUrl), StringComparison.OrdinalIgnoreCase)) return ServiceCloud;
-        return host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ? GitHub : host.ToLowerInvariant();
+        return host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
+            || host.Equals("ssh.github.com", StringComparison.OrdinalIgnoreCase) ? GitHub : host.ToLowerInvariant();
     }
 
     public static string? Host(string address)

@@ -15,6 +15,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<HistoryFile> HistoryFiles { get; } = new BatchObservableCollection<HistoryFile>();
     public ObservableCollection<string> Branches { get; } = [];
     private bool _busy, _hasHead;
+    private int _suppressSelectionCount;
+    private long _writeOperationSequence;
+    private TaskCompletionSource? _idleSignal;
     private readonly CancellationTokenSource _lifetimeCancellation = new();
     private string _status = "添加本地仓库开始使用", _branch = "", _remote = "", _userName = "", _userEmail = "", _commitMessage = "";
     private RepositoryBookmark? _repository;
@@ -29,8 +32,39 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // 工作区标签页顺序，与 MainWindow.xaml 中 TabItem 的排列一致；ReadmeTab 作为独立预览模式保留常量兼容。
     public const int ChangesTab = 0, HistoryTab = 1, RemoteTab = 2, VersionTab = 3, ReadmeTab = 4;
     private int _activeTab = ChangesTab;
-    public bool IsBusy { get => _busy; private set { Set(ref _busy, value); Notify(nameof(IsIdle)); Notify(nameof(CanOperate)); Notify(nameof(CanWriteRepository)); Notify(nameof(CanCommitAndPush)); UpdateBusyFeedback(); } }
+    public bool IsBusy
+    {
+        get => _busy;
+        private set
+        {
+            if (_busy == value) return;
+            Set(ref _busy, value);
+            if (!value)
+            {
+                var signal = Interlocked.Exchange(ref _idleSignal, null);
+                signal?.TrySetResult();
+            }
+            Notify(nameof(IsIdle)); Notify(nameof(CanOperate)); Notify(nameof(CanWriteRepository)); Notify(nameof(CanCommitAndPush)); UpdateBusyFeedback();
+        }
+    }
+    public bool IsSuppressingSelection => _suppressSelectionCount > 0;
     public bool IsIdle => !IsBusy;
+
+    private SelectionSuppression SuppressSelection() => new(this);
+
+    private readonly struct SelectionSuppression : IDisposable
+    {
+        private readonly MainViewModel _owner;
+        public SelectionSuppression(MainViewModel owner) { _owner = owner; _owner._suppressSelectionCount++; }
+        public void Dispose() { _owner._suppressSelectionCount = Math.Max(0, _owner._suppressSelectionCount - 1); }
+    }
+
+    private Task WaitUntilIdleAsync(CancellationToken token)
+    {
+        if (!IsBusy || _disposed) return Task.CompletedTask;
+        var signal = _idleSignal ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        return signal.Task.WaitAsync(token);
+    }
     public bool HasRepository => Repository is not null;
     public bool CanOperate => HasRepository && IsIdle && !_workspaceLoading && !HasWorkspaceLoadError;
     public string Root => Repository?.Path ?? throw new InvalidOperationException("请先选择仓库。");
@@ -149,16 +183,34 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (_disposed) return;
         _disposed = true;
         ThemeService.Changed -= ThemeServiceChanged;
+        Repositories.CollectionChanged -= RepositoryBookmarksChanged;
+        foreach (var bookmark in Repositories) bookmark.PropertyChanged -= RepositoryBookmarkChanged;
         CancelCommitSummary();
         InvalidateHistoryNavigation();
-        _workspaceGeneration++;
+        Interlocked.Increment(ref _workspaceGeneration);
         _backgroundFetchCancellation?.Cancel();
-        _busyFeedbackTimer?.Stop();
-        _repositoryPushTimer?.Stop();
-        _autoPushCountdownTimer?.Stop();
-        _autoUploadTimer?.Stop();
+        _backgroundFetchCancellation?.Dispose();
+        _busyFeedbackTimer?.Stop(); _busyFeedbackTimer = null;
+        _repositoryPushTimer?.Stop(); _repositoryPushTimer = null;
+        _autoPushCountdownTimer?.Stop(); _autoPushCountdownTimer = null;
+        _autoUploadTimer?.Stop(); _autoUploadTimer = null;
+        Interlocked.Exchange(ref _idleSignal, null)?.TrySetCanceled();
         _lifetimeCancellation.Cancel();
         _lifetimeCancellation.Dispose();
+    }
+
+    private void CleanupRemovedRepositoryState(string root)
+    {
+        _workspaceCache.Remove(root);
+        _workspaceReads.Remove(root);
+        _autoUploadStates.Remove(root);
+        _autoUploadRetryAt.Remove(root);
+        _repositoryPushRevisions.Remove(root);
+        string prefix = root + "\0";
+        foreach (string key in _fetchedAt.Keys.Where(k => k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToArray())
+            _fetchedAt.Remove(key);
+        foreach (string key in _fetchErrors.Keys.Where(k => k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToArray())
+            _fetchErrors.Remove(key);
     }
 
     public async Task ExecuteAsync(string message, Func<Task> action, Action<string>? reportError = null)
@@ -176,6 +228,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         _repositoryOpenGeneration++;
         InvalidateHistoryNavigation();
+        Interlocked.Increment(ref _writeOperationSequence);
         IsBusy = true;
         Status = message;
         try

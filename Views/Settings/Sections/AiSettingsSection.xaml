@@ -1,0 +1,177 @@
+<UserControl x:Class="GitManager.Views.Settings.Sections.AiSettingsSection"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="../SettingsStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <StackPanel>
+        <TextBlock Text="AI 总结" Style="{StaticResource SectionHeading}" />
+        <TextBlock Text="公网仓库按 Antigravity → Codex → 千问 顺位自动生成提交说明与同名仓库分析；内网及服务云仓库始终仅使用本地规则，绝不向公网发送代码。" Style="{StaticResource SectionLead}" />
+
+        <Border Style="{StaticResource SettingsCard}">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,10">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button Content="重新检测" Style="{StaticResource CompactButton}" Margin="0,0,6,0" Click="RefreshProviderOrderClicked" />
+                        <Button Content="用量统计" Style="{StaticResource CompactButton}" Click="OpenUsageWindowClicked" />
+                    </StackPanel>
+                    <CheckBox Content="启用大模型自动总结" FontSize="13.5" FontWeight="SemiBold" IsChecked="{Binding AiEnabled}" VerticalAlignment="Center" />
+                </DockPanel>
+                <Border Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="12,9">
+                    <TextBlock Text="{Binding ProviderOrderSummary}" FontSize="12" TextWrapping="Wrap" LineHeight="19" />
+                </Border>
+                <TextBlock Text="大改动会分批总结，再合并为一份提交说明。所有通道都失败时，自动提交会等待重试。" Style="{StaticResource SubHint}" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="{Binding AiEnabled, Converter={StaticResource BoolVisibility}}" />
+            </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource SettingsCard}">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,10">
+                    <TextBlock DockPanel.Dock="Right" Text="外网优先级 1（最轻量）" Style="{StaticResource SubHint}" VerticalAlignment="Center" />
+                    <CheckBox Content="启用 Antigravity（agy CLI）通道" FontWeight="SemiBold" IsChecked="{Binding AntigravityEnabled}" />
+                </DockPanel>
+                <StackPanel IsEnabled="{Binding AntigravityEnabled}">
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="96" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="16" />
+                            <ColumnDefinition Width="86" />
+                            <ColumnDefinition Width="90" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="模型名称" Style="{StaticResource RowLabel}" />
+                        <ComboBox Grid.Column="1" MinHeight="28" Height="28"
+                                  ItemsSource="{Binding AntigravityModels}"
+                                  SelectedItem="{Binding AntigravityModel, Mode=TwoWay}" />
+                        <TextBlock Grid.Column="3" Text="超时（秒）" Style="{StaticResource RowLabel}" />
+                        <TextBox Grid.Column="4" Text="{Binding AntigravityTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" />
+                    </Grid>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="96" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="程序路径" Style="{StaticResource RowLabel}" />
+                        <TextBox Grid.Column="1" Text="{Binding AntigravityExecutablePath, UpdateSourceTrigger=PropertyChanged}" Tag="留空自动查找本机 agy.exe" />
+                        <Button Grid.Column="2" Content="浏览…" Style="{StaticResource CompactButton}" Margin="6,0,0,0" Click="BrowseAntigravityClicked" />
+                    </Grid>
+                    <TextBlock Text="默认使用 gemini-4-hydrogen-low（最轻量快速），直接复用本机 Antigravity 登录账号，无需 API Key。" Style="{StaticResource SubHint}" Margin="96,5,0,0" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource SettingsCard}">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,10">
+                    <TextBlock DockPanel.Dock="Right" Text="外网优先级 2" Style="{StaticResource SubHint}" VerticalAlignment="Center" />
+                    <CheckBox Content="启用 Codex 通道" FontWeight="SemiBold" IsChecked="{Binding CodexEnabled}" />
+                </DockPanel>
+                <StackPanel IsEnabled="{Binding CodexEnabled}">
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="96" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="16" />
+                            <ColumnDefinition Width="86" />
+                            <ColumnDefinition Width="110" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="模型名称" Style="{StaticResource RowLabel}" />
+                        <TextBox Grid.Column="1" Text="{Binding CodexModel, UpdateSourceTrigger=PropertyChanged}" />
+                        <TextBlock Grid.Column="3" Text="推理强度" Style="{StaticResource RowLabel}" />
+                        <ComboBox Grid.Column="4" MinHeight="28" Height="28" ItemsSource="{Binding ReasoningEfforts}" SelectedItem="{Binding CodexReasoningEffort}" />
+                    </Grid>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="96" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="16" />
+                            <ColumnDefinition Width="86" />
+                            <ColumnDefinition Width="90" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="程序路径" Style="{StaticResource RowLabel}" />
+                        <TextBox Grid.Column="1" Text="{Binding CodexExecutablePath, UpdateSourceTrigger=PropertyChanged}" Tag="留空自动查找本机 codex" />
+                        <Button Grid.Column="2" Content="浏览…" Style="{StaticResource CompactButton}" Margin="6,0,0,0" Click="BrowseCodexClicked" />
+                        <TextBlock Grid.Column="4" Text="超时（秒）" Style="{StaticResource RowLabel}" />
+                        <TextBox Grid.Column="5" Text="{Binding CodexTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" />
+                    </Grid>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource SettingsCard}">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,10">
+                    <TextBlock DockPanel.Dock="Right" Text="外网优先级 3（兜底）" Style="{StaticResource SubHint}" VerticalAlignment="Center" />
+                    <TextBlock Text="千问（阿里云百炼）" Style="{StaticResource GroupHeader}" Margin="0" />
+                </DockPanel>
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="96" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="接口地址" Style="{StaticResource RowLabel}" />
+                    <TextBox Grid.Column="1" Text="{Binding QwenBaseUrl, UpdateSourceTrigger=PropertyChanged}" />
+                </Grid>
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="96" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="86" />
+                        <ColumnDefinition Width="90" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="千问模型" Style="{StaticResource RowLabel}" />
+                    <TextBox Grid.Column="1" Text="{Binding QwenModel, UpdateSourceTrigger=PropertyChanged}" />
+                    <TextBlock Grid.Column="3" Text="超时（秒）" Style="{StaticResource RowLabel}" />
+                    <TextBox Grid.Column="4" Text="{Binding QwenTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" />
+                </Grid>
+                <Grid Margin="0,0,0,4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="96" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="API Key" Style="{StaticResource RowLabel}" />
+                    <PasswordBox x:Name="QwenApiKeyBox" Grid.Column="1" Height="28" VerticalContentAlignment="Center" Padding="6,0"
+                                 Background="{DynamicResource CardBrush}" Foreground="{DynamicResource TextBrush}"
+                                 BorderBrush="{DynamicResource ControlBorderBrush}" BorderThickness="1" />
+                </Grid>
+                <TextBlock Text="{Binding QwenApiKeyHint}" Style="{StaticResource SubHint}" Margin="96,0,0,10" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="单批最大输入字符" Style="{StaticResource SubHint}" Margin="0,0,0,3" />
+                        <TextBox Text="{Binding QwenMaxInputCharacters, UpdateSourceTrigger=PropertyChanged}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="单文件字符上限" Style="{StaticResource SubHint}" Margin="0,0,0,3" />
+                        <TextBox Text="{Binding QwenMaxFileCharacters, UpdateSourceTrigger=PropertyChanged}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="4">
+                        <TextBlock Text="最大输出 Token" Style="{StaticResource SubHint}" Margin="0,0,0,3" />
+                        <TextBox Text="{Binding QwenMaxOutputTokens, UpdateSourceTrigger=PropertyChanged}" />
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource SettingsCard}">
+            <StackPanel>
+                <TextBlock Text="公网托管域名白名单" Style="{StaticResource GroupHeader}" />
+                <TextBlock Text="逗号分隔。明确配置公网域名可避免本机代理将 GitHub 等解析成虚拟内网 IP 导致误判为内网仓库。" Style="{StaticResource SubHint}" Margin="0,0,0,8" />
+                <TextBox Text="{Binding PublicGitHostsText, UpdateSourceTrigger=PropertyChanged}" />
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

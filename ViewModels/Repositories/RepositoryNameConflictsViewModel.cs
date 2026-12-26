@@ -8,16 +8,36 @@ namespace GitManager.ViewModels;
 
 public sealed partial class MainViewModel
 {
+    private readonly HashSet<RepositoryBookmark> _trackedBookmarks = [];
+
     private void RepositoryBookmarksChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        if (e.OldItems is not null)
-            foreach (RepositoryBookmark bookmark in e.OldItems) bookmark.PropertyChanged -= RepositoryBookmarkChanged;
-        if (e.NewItems is not null)
-            foreach (RepositoryBookmark bookmark in e.NewItems)
+        if (e.Action == NotifyCollectionChangedAction.Reset)
+        {
+            foreach (var old in _trackedBookmarks) old.PropertyChanged -= RepositoryBookmarkChanged;
+            _trackedBookmarks.Clear();
+            foreach (var bookmark in Repositories)
             {
                 ApplyRepositorySidebarPreferences(bookmark);
                 bookmark.PropertyChanged += RepositoryBookmarkChanged;
+                _trackedBookmarks.Add(bookmark);
             }
+        }
+        else
+        {
+            if (e.OldItems is not null)
+                foreach (RepositoryBookmark bookmark in e.OldItems)
+                {
+                    bookmark.PropertyChanged -= RepositoryBookmarkChanged;
+                    _trackedBookmarks.Remove(bookmark);
+                }
+            if (e.NewItems is not null)
+                foreach (RepositoryBookmark bookmark in e.NewItems)
+                {
+                    ApplyRepositorySidebarPreferences(bookmark);
+                    if (_trackedBookmarks.Add(bookmark)) bookmark.PropertyChanged += RepositoryBookmarkChanged;
+                }
+        }
         UpdateRepositoryNameConflicts();
         UpdateRepositoryListOrder();
     }

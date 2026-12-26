@@ -33,13 +33,23 @@ public static class RemoteGitCredentials
         return new(scopeUrl, "Authorization: Basic " + encoded);
     }
 
+    private static readonly HashSet<string> OptionsWithSeparateValue = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "-c", "-C", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env",
+        "--depth", "--shallow-since", "--shallow-exclude", "--negotiation-tip", "--negotiate-only",
+        "-j", "--jobs", "--upload-pack", "--receive-pack", "--exec", "--reference", "--filter",
+        "--recurse-submodules", "--repo", "-o", "--push-option", "--signed", "--refmap", "--server-option",
+        "--strategy", "-s", "-X", "--strategy-option", "--cleanup"
+    };
+
     public static string? ExtractRemoteName(string[] args)
     {
         string? command = null;
         for (int i = 0; i < args.Length; i++)
         {
             string arg = args[i];
-            if (arg is "-c" or "-C" or "--git-dir" or "--work-tree") { i++; continue; }
+            if (arg == "--") break;
+            if (OptionsWithSeparateValue.Contains(arg)) { i++; continue; }
             if (arg.StartsWith('-')) continue;
             if (command is null) { command = arg; continue; }
             if (command.Equals("push", StringComparison.OrdinalIgnoreCase)
@@ -52,5 +62,18 @@ public static class RemoteGitCredentials
             return null;
         }
         return command is not null ? "origin" : null;
+    }
+
+    public static bool IsPushCommand(string[] args)
+    {
+        for (int i = 0; i < args.Length; i++)
+        {
+            string arg = args[i];
+            if (arg == "--") break;
+            if (OptionsWithSeparateValue.Contains(arg)) { i++; continue; }
+            if (arg.StartsWith('-')) continue;
+            return arg.Equals("push", StringComparison.OrdinalIgnoreCase);
+        }
+        return false;
     }
 }

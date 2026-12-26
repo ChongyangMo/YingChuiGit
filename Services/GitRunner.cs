@@ -3,11 +3,12 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using GitManager.Models;
+using GitManager.Services.Processes;
 using GitManager.Services.Remote;
 
 namespace GitManager.Services;
 
-public sealed class GitRunner
+public sealed class GitRunner : IGitRunner
 {
     private readonly Func<string> _executable;
     private readonly CancellationToken _lifetime;
@@ -98,42 +99,13 @@ public sealed class GitRunner
         foreach (string argument in new[] { "--literal-pathspecs", "-c", "core.quotepath=false", "-c", "color.ui=false", "-c", "core.pager=cat" }) start.ArgumentList.Add(argument);
         if (directory is not null) { start.ArgumentList.Add("-C"); start.ArgumentList.Add(directory); }
         foreach (string argument in arguments) start.ArgumentList.Add(argument);
-        using var process = new Process { StartInfo = start };
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime);
-        timeout.CancelAfter((_executionOptions?.Invoke() ?? new()).TimeoutFor(arguments));
-        process.Start();
-        // 退出界面时也立即结束后台进程，不依赖界面线程继续处理异步回调。
-        using var cancellation = timeout.Token.Register(() =>
-        {
-            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
-            catch (InvalidOperationException) { }
-            catch (System.ComponentModel.Win32Exception) { }
-        });
-        Task<string> output = process.StandardOutput.ReadToEndAsync(timeout.Token);
-        Task<string> error = process.StandardError.ReadToEndAsync(timeout.Token);
-        Task input = WriteInputAsync();
-        async Task WriteInputAsync()
-        {
-            try
-            {
-                if (standardInput is not null) await process.StandardInput.WriteAsync(standardInput.AsMemory(), timeout.Token).ConfigureAwait(false);
-            }
-            finally { process.StandardInput.Close(); }
-        }
-        try
-        {
-            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-            await input.ConfigureAwait(false);
-            return new GitResult(process.ExitCode, await output.ConfigureAwait(false), AppLog.Clean(await error.ConfigureAwait(false)));
-        }
-        catch (OperationCanceledException)
-        {
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
-            await process.WaitForExitAsync().ConfigureAwait(false);
-            try { await Task.WhenAll(output, error, input).ConfigureAwait(false); } catch (OperationCanceledException) { }
-            cancellationToken.ThrowIfCancellationRequested();
-            _lifetime.ThrowIfCancellationRequested();
-            throw new TimeoutException("Git 操作等待超时，请检查网络、登录授权或仓库状态。");
-        }
+        TimeSpan timeoutDuration = (_executionOptions?.Invoke() ?? new()).TimeoutFor(arguments);
+        return await ExternalProcessRunner.RunAsync(
+            start,
+            timeoutDuration,
+            cancellationToken,
+            _lifetime,
+            standardInput,
+            "Git 操作等待超时，请检查网络、登录授权或仓库状态。").ConfigureAwait(false);
     }
 }

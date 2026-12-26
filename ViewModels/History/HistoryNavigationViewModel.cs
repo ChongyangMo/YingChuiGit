@@ -53,10 +53,9 @@ public sealed partial class MainViewModel
         if (_staleHistoryFiles is not null && _staleHistoryFiles != files) DiscardStaleHistory();
         long generation = _historyNavigationGeneration;
         bool resumeWorkspace = _workspaceRefreshing;
-        // 历史点击无需等待工作区校验；旧读取完成后按代次丢弃。
-        _workspaceGeneration++;
+        // 历史点击无需等待工作区校验；旧读取完成后按代次丢弃，同时保留 _workspaceRefreshTask 引用以确保写前可等待其结束。
+        Interlocked.Increment(ref _workspaceGeneration);
         _workspaceRefreshing = false;
-        _workspaceRefreshTask = null;
         SetHistoryLoading(true);
         Status = "正在读取版本";
         try

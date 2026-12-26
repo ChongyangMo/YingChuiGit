@@ -12,11 +12,12 @@ public sealed record GitHubRepositoryAddress(string Owner, string Name)
     {
         string path;
         if (address.StartsWith("git@github.com:", StringComparison.OrdinalIgnoreCase)) path = address[15..];
+        else if (address.StartsWith("git@ssh.github.com:", StringComparison.OrdinalIgnoreCase)) path = address[19..];
         else if (Uri.TryCreate(address, UriKind.Absolute, out var uri)
-            && uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
             && uri.Scheme is "https" or "ssh" && uri.Query.Length == 0 && uri.Fragment.Length == 0
-            && (uri.Scheme == "ssh" ? uri.UserInfo is "" or "git" : uri.UserInfo.Length == 0)
-            && uri.IsDefaultPort) path = uri.AbsolutePath.TrimStart('/');
+            && (uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) && uri.IsDefaultPort
+                || uri.Scheme == "ssh" && uri.Host.Equals("ssh.github.com", StringComparison.OrdinalIgnoreCase) && (uri.IsDefaultPort || uri.Port == 443))
+            && (uri.Scheme == "ssh" ? uri.UserInfo is "" or "git" : uri.UserInfo.Length == 0)) path = uri.AbsolutePath.TrimStart('/');
         else return null;
         return ParseName(path);
     }
